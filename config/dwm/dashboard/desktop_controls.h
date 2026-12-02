@@ -1,12 +1,12 @@
 /* Desktop controls run in the existing service worker, never the X event loop. */
 #define DESKTOP_OUTPUTS 16
 #define DESKTOP_MODES 192
-#define ACT_DISPLAY_APPLY   ((Action)(ACT_AUDIO_VOLUME + 1))
-#define ACT_DISPLAY_ARRANGE ((Action)(ACT_AUDIO_VOLUME + 2))
-#define ACT_DISPLAY_POWER   ((Action)(ACT_AUDIO_VOLUME + 3))
-#define ACT_DISPLAY_PRIMARY ((Action)(ACT_AUDIO_VOLUME + 4))
-#define ACT_DISPLAY_ROTATE  ((Action)(ACT_AUDIO_VOLUME + 5))
-#define ACT_DISPLAY_SCALE   ((Action)(ACT_AUDIO_VOLUME + 6))
+#define ACT_DISPLAY_APPLY   ((Action)(ACT_BRIGHTNESS + 1))
+#define ACT_DISPLAY_ARRANGE ((Action)(ACT_BRIGHTNESS + 2))
+#define ACT_DISPLAY_POWER   ((Action)(ACT_BRIGHTNESS + 3))
+#define ACT_DISPLAY_PRIMARY ((Action)(ACT_BRIGHTNESS + 4))
+#define ACT_DISPLAY_ROTATE  ((Action)(ACT_BRIGHTNESS + 5))
+#define ACT_DISPLAY_SCALE   ((Action)(ACT_BRIGHTNESS + 6))
 typedef struct { char output[128], mode[64], rate[32]; int current; } DisplayMode;
 /* Geometry is what xrandr reports for a connected output; an output with no
  * WxH+X+Y is connected but switched off. */

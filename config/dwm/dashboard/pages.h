@@ -2,8 +2,10 @@
 typedef struct {
     char selected_wifi[32], selected_bt[32], password[256];
     char display_output[128], display_target[128];
-    float volume;
+    float volume, brightness;
+    char brightness_device[128];
     int page, initialized_volume, volume_pending, display_layout, display_scale;
+    int initialized_brightness, brightness_pending;
     bool wifi_scanning, bluetooth_scanning;
 } UIState;
 
@@ -41,6 +43,40 @@ static void volume_control(cui_ctx *ui, UIState *state, const Snapshot *s, bool 
                    .format = "%.0f%%", .width = CUI_FILL, .disabled = !s->audio_available))
         state->volume_pending = 1;
     volume_flush(ui, state, busy);
+}
+
+/* Queue the last adjustment after dragging, without writing to a different
+ * backlight if the device vanished or changed while the worker was busy. */
+static bool brightness_flush(cui_ctx *ui, UIState *state, const Snapshot *s, bool busy) {
+    if (state->brightness_pending && (!s->brightness_available || strcmp(state->brightness_device, s->brightness_device))) {
+        state->brightness_pending = state->initialized_brightness = 0;
+    }
+    if (state->brightness_pending && !busy && !cui_mouse_down(ui, CUI_MOUSE_LEFT) &&
+        request_action(ACT_BRIGHTNESS, state->brightness_device, NULL, (int)state->brightness))
+        { state->brightness_pending = 0; return true; }
+    return false;
+}
+static void brightness_control(cui_ctx *ui, UIState *state, const Snapshot *s, bool busy) {
+    bool sent = brightness_flush(ui, state, s, busy);
+    if ((!sent && !busy && !state->brightness_pending && !cui_mouse_down(ui, CUI_MOUSE_LEFT)) || !state->initialized_brightness) {
+        state->brightness = (float)(s->brightness < 1 ? 1 : s->brightness > 100 ? 100 : s->brightness);
+        copystr(state->brightness_device, sizeof state->brightness_device, s->brightness_device);
+        state->initialized_brightness = 1;
+    }
+    cui_card(ui, .width = CUI_FILL, .pad = 15, .gap = 8) {
+        cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 8) {
+            cui_text(ui, CUI_ICON_SUN, .font = CUI_FONT_ICONS, .size = 18, .color = CUI_COLOR_INFO);
+            cui_column(ui, .width = CUI_GROW(1), .gap = 2) {
+                cui_text(ui, "Brightness", .font = CUI_FONT_MEDIUM, .size = 15);
+                cui_text(ui, s->brightness_available ? s->brightness_device : "Backlight unavailable · install brightnessctl", .size = 11, .nowrap = true, .color = CUI_COLOR_TEXT_SECONDARY);
+            }
+        }
+        if (s->brightness_available && cui_slider(ui, "Screen brightness", &state->brightness, 1, 100, .step = 1,
+                                                 .show_value = true, .format = "%.0f%%", .width = CUI_FILL))
+            state->brightness_pending = 1;
+        if (s->brightness_available && s->brightness == 0) cui_secondary(ui, "Backlight is currently off; adjustment starts at 1%.");
+        brightness_flush(ui, state, s, busy);
+    }
 }
 
 /* Overview provides quick actions without making individual settings pages
@@ -88,6 +124,7 @@ static void dashboard_home(cui_ctx *ui, UIState *state, const Snapshot *s, const
         if (cui_button(ui, "Bluetooth settings", .size = CUI_SIZE_SM, .variant = CUI_BUTTON_GHOST,
                        .icon_right = CUI_ICON_ARROW_RIGHT)) state->page = 1;
     }
+    brightness_control(ui, state, s, busy);
     cui_card(ui, .width = CUI_FILL, .pad = 14, .gap = 8) {
         cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 8) {
             cui_text(ui, CUI_ICON_MONITOR, .font = CUI_FONT_ICONS, .size = 18, .color = CUI_COLOR_INFO);
@@ -312,6 +349,7 @@ static bool dashboard_shell(cui_ctx *ui, UIState *state, const Snapshot *s, cons
             if (cui_button(ui, "Close", .size = CUI_SIZE_SM, .variant = CUI_BUTTON_GHOST)) close = true;
         }
         volume_flush(ui, state, busy);
+        if (state->page != 3 && state->page != 4) brightness_flush(ui, state, s, busy);
         if (!busy) state->wifi_scanning = state->bluetooth_scanning = false;
         if (compact) dashboard_nav(ui, state, true);
         cui_row(ui, .width = CUI_FILL, .height = CUI_FILL, .gap = 12) {
@@ -330,7 +368,7 @@ static bool dashboard_shell(cui_ctx *ui, UIState *state, const Snapshot *s, cons
                 if (state->page == 0) wifi_page(ui, state, s, busy);
                 else if (state->page == 1) bluetooth_page(ui, state, s, busy);
                 else if (state->page == 2) audio_page(ui, state, s, busy);
-                else if (state->page == 3) display_page(ui, state, d, busy);
+                else if (state->page == 3) { brightness_control(ui, state, s, busy); display_page(ui, state, d, busy); }
                 else dashboard_home(ui, state, s, d, busy);
             }
         }

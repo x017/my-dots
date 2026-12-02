@@ -20,6 +20,9 @@ static void click(cui_ctx *ui, UIState *st, Snapshot *s, bool busy, cui_id id) {
     cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true); frame(ui, st, s, busy);
     cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false); frame(ui, st, s, busy);
 }
+static void brightness_frame(cui_ctx *ui, UIState *st, Snapshot *s, bool busy) {
+    cui_begin_frame(ui, 1.0f / 60); brightness_control(ui, st, s, busy); cui_end_frame(ui);
+}
 static void reset_queue(void) { backend.pending = backend.busy = 0; memset(&backend.request, 0, sizeof backend.request); }
 int main(void) {
     cui_sw_renderer *r = cui_sw_create();
@@ -46,5 +49,26 @@ int main(void) {
       frame(ui, &st, &s, false);
       assert(backend.pending && backend.request.type == ACT_AUDIO_VOLUME && backend.request.value > 50 && !st.volume_pending);
     }
-    cui_destroy(ui); cui_sw_destroy(r); puts("dashboard knob and orbit scan interactions passed"); return 0;
+    reset_queue(); memset(&st, 0, sizeof st); s.brightness_available = 1; s.brightness = 50; strcpy(s.brightness_device, "panel0");
+    brightness_frame(ui, &st, &s, false); brightness_frame(ui, &st, &s, false);
+    { cui_rect slider = cui_get_rect(ui, cui_make_id(ui, "Screen brightness") ^ 0x51u);
+      assert(slider.w > 0 && slider.x + slider.w <= 400);
+      cui_input_mouse_move(ui, slider.x + slider.w * .75f, slider.y + slider.h / 2); brightness_frame(ui, &st, &s, true);
+      cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true); brightness_frame(ui, &st, &s, true);
+      cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false); brightness_frame(ui, &st, &s, true);
+      assert(st.brightness_pending && !backend.pending);
+      brightness_frame(ui, &st, &s, false);
+      assert(backend.pending && backend.request.type == ACT_BRIGHTNESS && !strcmp(backend.request.arg, "panel0"));
+      assert(backend.request.value >= 1 && backend.request.value <= 100);
+      assert((int)st.brightness == backend.request.value); reset_queue();
+      st.brightness_pending = 1; strcpy(st.brightness_device, "panel0");
+      strcpy(s.brightness_device, "panel1"); brightness_frame(ui, &st, &s, false);
+      assert(!backend.pending && !st.brightness_pending);
+      s.brightness_available = 0; brightness_frame(ui, &st, &s, false);
+      cui_input_mouse_move(ui, slider.x + slider.w * .5f, slider.y + slider.h / 2); brightness_frame(ui, &st, &s, false);
+      cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true); brightness_frame(ui, &st, &s, false);
+      cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false); brightness_frame(ui, &st, &s, false);
+      assert(!backend.pending && !st.brightness_pending);
+    }
+    cui_destroy(ui); cui_sw_destroy(r); puts("dashboard knob, orbit and brightness interactions passed"); return 0;
 }

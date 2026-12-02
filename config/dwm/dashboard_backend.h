@@ -11,14 +11,15 @@ typedef struct { char name[160], mac[32]; int paired, connected; } Device;
 typedef struct {
     int wifi_available, wifi_enabled, bluetooth_available, bluetooth_enabled, audio_available;
     int muted, volume, networks_count, devices_count, paired_known, connected_known;
-    char wifi_device[64];
+    int brightness_available, brightness;
+    char wifi_device[64], brightness_device[128];
     Network networks[MAX_ITEMS];
     Device devices[MAX_ITEMS];
     char message[256];
 } Snapshot;
 typedef enum { ACT_NONE, ACT_WIFI_ON, ACT_WIFI_OFF, ACT_WIFI_SCAN, ACT_WIFI_CONNECT,
                ACT_WIFI_DISCONNECT, ACT_BT_ON, ACT_BT_OFF, ACT_BT_SCAN, ACT_BT_PAIR,
-               ACT_BT_CONNECT, ACT_BT_DISCONNECT, ACT_AUDIO_MUTE, ACT_AUDIO_VOLUME } Action;
+               ACT_BT_CONNECT, ACT_BT_DISCONNECT, ACT_AUDIO_MUTE, ACT_AUDIO_VOLUME, ACT_BRIGHTNESS } Action;
 typedef struct { Action type; char arg[128], password[256]; int value; } Request;
 static void wipe(void *buffer, size_t n) {
     volatile unsigned char *p = buffer;
@@ -29,6 +30,16 @@ static void copystr(char *dst, size_t capacity, const char *src) {
     snprintf(dst, capacity, "%s", src ? src : "");
 }
 #include "command_run.h"
+
+/* brightnessctl's device name is a sysfs identifier, never a shell command. */
+static int brightness_device_valid(const char *name) {
+    size_t i, n = strlen(name);
+    if (!n || n >= 128 || name[0] == '-') return 0;
+    for (i = 0; i < n; i++)
+        if (!isalnum((unsigned char)name[i]) && name[i] != '_' && name[i] != '-' && name[i] != '.' && name[i] != ':') return 0;
+    return 1;
+}
+
 
 #ifndef DASHBOARD_NO_SNAPSHOT
 static int fields(char *line, char **parts, int max) {
@@ -58,6 +69,24 @@ static int bluetooth_list(char *output, Device *items, int count, int mark) {
         if (i < count && mark == 2) items[i].connected = 1;
     }
     return count;
+}
+
+/* Machine output: device,class,current,percent,max. Reject malformed data
+ * rather than guessing a value or accidentally controlling a keyboard LED. */
+static void brightness_read(Snapshot *s) {
+    char out[1024], name[128], cls[32], percent[32], extra;
+    unsigned long current, maximum; char *end; long shown;
+    char *argv[] = {"brightnessctl", "--class=backlight", "--machine-readable", "info", NULL};
+    s->brightness_available = 0; s->brightness_device[0] = 0;
+    if (run_command(argv, NULL, out, sizeof out, 2000) ||
+        sscanf(out, "%127[^,],%31[^,],%lu,%31[^,],%lu %c", name, cls, &current, percent, &maximum, &extra) != 5 ||
+        strcmp(cls, "backlight") || !brightness_device_valid(name) || !maximum || maximum > 2147483647UL || current > maximum)
+        return;
+    shown = strtol(percent, &end, 10);
+    if (end == percent || strcmp(end, "%") || shown < 0 || shown > 100) return;
+    s->brightness = (int)((current * 100ULL + maximum / 2) / maximum);
+    copystr(s->brightness_device, sizeof s->brightness_device, name);
+    s->brightness_available = 1;
 }
 
 static void read_snapshot(Snapshot *s) {
@@ -110,6 +139,7 @@ static void read_snapshot(Snapshot *s) {
         }
     }
     if (s->audio_available && run_command(mute, NULL, buf, sizeof buf, 2500) == 0) s->muted = strstr(buf, "yes") != NULL;
+    brightness_read(s);
 }
 
 #endif /* DASHBOARD_NO_SNAPSHOT */
@@ -133,6 +163,7 @@ static int execute(Request *r) {
     char *bt_disconnect[] = {"bluetoothctl", "--timeout", "10", "disconnect", r->arg, NULL};
     char *audio_mute[] = {"pactl", "set-sink-mute", "@DEFAULT_SINK@", "toggle", NULL};
     char *audio_volume[] = {"pactl", "set-sink-volume", "@DEFAULT_SINK@", number, NULL};
+    char *brightness[] = {"brightnessctl", "--class=backlight", "--device", r->arg, "--min-value=1", "set", number, NULL};
     char **command = NULL; int timeout = 5000, rc;
     secret[0] = '\0'; dashboard_action_error[0] = '\0';
     switch (r->type) {
@@ -151,6 +182,11 @@ static int execute(Request *r) {
     case ACT_BT_DISCONNECT: command = bt_disconnect; timeout = 15000; break;
     case ACT_AUDIO_MUTE: command = audio_mute; break;
     case ACT_AUDIO_VOLUME: snprintf(number, sizeof number, "%d%%", r->value); command = audio_volume; break;
+    case ACT_BRIGHTNESS:
+        if (!brightness_device_valid(r->arg) || r->value < 1 || r->value > 100) {
+            copystr(dashboard_action_error, sizeof dashboard_action_error, "Invalid brightness request."); return -1;
+        }
+        snprintf(number, sizeof number, "%d%%", r->value); command = brightness; break;
     default: return -1;
     }
     rc = run_command(command, secret[0] ? secret : NULL, out, sizeof out, timeout);
@@ -168,6 +204,8 @@ static int execute(Request *r) {
             else copystr(dashboard_action_error, sizeof dashboard_action_error, "Bluetooth action failed. Check Bluetooth service and device.");
         }
     }
+    if (rc && r->type == ACT_BRIGHTNESS)
+        copystr(dashboard_action_error, sizeof dashboard_action_error, "Brightness change failed. Check brightnessctl and backlight permissions.");
     wipe(secret, sizeof secret); wipe(out, sizeof out);
     return rc;
 }

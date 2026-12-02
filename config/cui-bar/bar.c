@@ -77,7 +77,7 @@ typedef struct {
     cui_sw_renderer *renderer;
     cui_ctx *ui;
     Window popup, popup_previous_focus; int popup_previous_revert;
-    int popup_width, popup_height, popup_page, popup_dirty, popup_calendar, popup_notifications, popup_monitor;
+    int popup_width, popup_height, popup_page, popup_dirty, popup_calendar, popup_notifications, popup_user, popup_monitor;
     cui_date calendar_month, calendar_selected;
     int island_fd, island_initialized, island_live; double island_notice_until; IslandFrame island;
     cui_ctx *popup_ui;
@@ -107,6 +107,15 @@ static void launch(const char *program) {
         fprintf(stderr, "cui-bar: could not start %s: %s\n", program, strerror(errno)); _exit(127);
     }
     if (child < 0) fprintf(stderr, "cui-bar: fork failed: %s\n", strerror(errno));
+}
+/* Match dwm's existing external power menu; never invoke a shutdown directly. */
+static void launch_power_menu(void) {
+    pid_t child = fork();
+    if (child == 0) {
+        setsid(); execlp("mel", "mel", "--power", (char *)NULL);
+        fprintf(stderr, "cui-bar: could not start mel power menu: %s\n", strerror(errno)); _exit(127);
+    }
+    if (child < 0) fprintf(stderr, "cui-bar: could not start power menu: %s\n", strerror(errno));
 }
 static void xembed(Bar *b, Window icon, long message, long detail, long data1, long data2) {
     XEvent e; memset(&e, 0, sizeof e);
@@ -644,8 +653,8 @@ static int notification_popup_x(const Bar *b, int width);
 static void open_popup(Bar *b, int page) {
     XSetWindowAttributes attr; cui_renderer_iface iface;
     Panel *p = &b->panels[b->current];
-    int max_width = page == 4 ? 360 : page == 6 ? 400 : 490;
-    int max_height = page == 4 ? 340 : page == 6 ? 480 : 650;
+    int max_width = page == 4 ? 360 : page == 6 || page == 7 ? 400 : 490;
+    int max_height = page == 4 ? 340 : page == 6 || page == 7 ? 480 : 650;
     int width = p->width < max_width ? p->width : max_width;
     int height = p->height - HEIGHT - 12;
     if (height > max_height) height = max_height;
@@ -668,8 +677,8 @@ static void open_popup(Bar *b, int page) {
     cui_persian_fallback(b->popup_ui);
     b->popup_width = width; b->popup_height = height; b->popup_monitor = p->id;
     b->card_mouse_down = b->card_seek_valid = 0;
-    memset(&popup_state, 0, sizeof popup_state); popup_state.page = page == 5 ? 4 : page;
-    popup_bar = b; b->popup_dirty = 1; b->calendar_month = b->calendar_selected = (cui_date){0}; b->popup_calendar = page == 4; b->popup_notifications = page == 6;
+    memset(&popup_state, 0, sizeof popup_state); popup_state.page = page == 5 || page == 7 ? 4 : page;
+    popup_bar = b; b->popup_dirty = 1; b->calendar_month = b->calendar_selected = (cui_date){0}; b->popup_calendar = page == 4; b->popup_notifications = page == 6; b->popup_user = page == 7;
     XMapRaised(b->dpy, b->popup); XSync(b->dpy, False);
     focus_popup(b);
     cui_input_focus(b->popup_ui, true);
@@ -888,8 +897,30 @@ static void notifications_page(cui_ctx *ui, Bar *b) {
         }
     }
 }
+enum { SESSION_NONE, SESSION_SETTINGS, SESSION_POWER, SESSION_LOCK, SESSION_CLOSE };
+/* Return intent only; the enclosing popup executes actions after the frame. */
+static int session_menu(cui_ctx *ui) {
+    const char *user = getenv("USER"); int action = SESSION_NONE;
+    if (!user || !*user) user = "Session";
+    cui_scroll(ui, .id = "session", .width = CUI_FILL, .height = CUI_FILL, .pad = 16, .gap = 12) {
+        cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 10) {
+            cui_avatar(ui, user, .size = 40);
+            cui_column(ui, .width = CUI_GROW(1), .gap = 3) {
+                cui_text(ui, user, .width = CUI_FILL, .font = CUI_FONT_MEDIUM, .size = 16, .nowrap = true);
+                cui_secondary(ui, "Your desktop session");
+            }
+            if (cui_button(ui, "Close", .size = CUI_SIZE_SM, .variant = CUI_BUTTON_GHOST)) action = SESSION_CLOSE;
+        }
+        cui_separator(ui);
+        if (cui_button(ui, "Desktop settings", .icon = CUI_ICON_SETTINGS, .width = CUI_FILL)) action = SESSION_SETTINGS;
+        if (cui_button(ui, "Lock screen", .icon = CUI_ICON_LOCK, .width = CUI_FILL)) action = SESSION_LOCK;
+        if (cui_button(ui, "Power menu", .icon = CUI_ICON_LOG_OUT, .width = CUI_FILL)) action = SESSION_POWER;
+        cui_secondary(ui, "Shutdown and restart are handled by your mel power menu.");
+    }
+    return action;
+}
 static int draw_popup(Bar *b) {
-    XImage *image;
+    XImage *image; int session_action = SESSION_NONE;
     cui_ctx *ui = b->popup_ui;
     if (!b->popup || !ui) return 1;
     image = XCreateImage(b->dpy, DefaultVisual(b->dpy, b->screen), DefaultDepth(b->dpy, b->screen),
@@ -911,6 +942,8 @@ static int draw_popup(Bar *b) {
         }
     } else if (b->popup_notifications) {
         notifications_page(ui, b);
+    } else if (b->popup_user) {
+        session_action = session_menu(ui);
     } else {
         if (dashboard_shell(ui, &popup_state, &b->snapshot, &b->desktop, b->worker_busy)) b->popup_page = -1;
     }
@@ -918,6 +951,13 @@ static int draw_popup(Bar *b) {
     cui_sw_render(b->renderer, cui_get_draw_data(ui), image->data, b->popup_width, b->popup_height, image->bytes_per_line, CUI_SW_BGRA);
     XPutImage(b->dpy, b->popup, b->gc, image, 0, 0, 0, 0, b->popup_width, b->popup_height);
     XDestroyImage(image); XFlush(b->dpy);
+    if (session_action == SESSION_SETTINGS) { b->popup_user = 0; popup_state.page = 4; b->popup_dirty = 1; }
+    else if (session_action == SESSION_CLOSE) b->popup_page = -1;
+    else if (session_action == SESSION_POWER) { b->popup_page = -1; launch_power_menu(); }
+    else if (session_action == SESSION_LOCK) {
+        static const char *const command[] = {"mel", NULL};
+        b->popup_page = -1; lock_screen_start(b->dpy, command);
+    }
     if (b->popup_page == -1) { b->popup_page = 0; close_popup(b); }
     return 1;
 }
@@ -1234,8 +1274,8 @@ static void simple_tooltip(cui_ctx *ui, const Bar *b) {
         } else hint = "Click to open";
         break;
     case TIP_LOCK:
-        title = "Lock screen"; glyph = CUI_ICON_LOCK; detail = "Secure your session";
-        hint = "Click to lock"; break;
+        title = "Session"; glyph = CUI_ICON_LOCK; detail = "Lock or manage your session";
+        hint = "Click to lock  ·  right-click: session menu"; break;
     default: break;
     }
     cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 11) {
@@ -1418,9 +1458,11 @@ static void clicked(Bar *b, XButtonEvent *e) {
             audio_action(b, b->snapshot.bluetooth_enabled ? ACT_BT_OFF : ACT_BT_ON, 0);
     }
     else if (x >= l.clock && x < l.clock + 64 && e->button == Button1) open_popup(b, 4);
-    else if (x >= l.lock && e->button == Button1) {
-        static const char *const command[] = {"mel", NULL};
-        lock_screen_start(b->dpy, command);
+    else if (x >= l.lock) {
+        if (e->button == Button1) {
+            static const char *const command[] = {"mel", NULL};
+            lock_screen_start(b->dpy, command);
+        } else if (e->button == Button3) open_popup(b, 7);
     }
 }
 

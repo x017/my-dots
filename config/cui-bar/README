@@ -110,8 +110,14 @@ status when the kernel reports it. The island panel uses the CUI now-playing
 card and retains a keyboard-accessible seek slider, shuffle and repeat controls.
 The Sound page uses a CUI knob; it does not present volume as a live audio
 level meter. During Wi-Fi or Bluetooth scans an orbit indicates work in progress.
-The popup has an Overview with a volume control, CUI Wi-Fi and Bluetooth
-control tiles, and a display shortcut. The Wi-Fi and Bluetooth pages use the
+The popup has an Overview with volume and brightness controls, CUI Wi-Fi and
+Bluetooth control tiles, and a display shortcut. Brightness is also available on
+the Display page. It uses the first backlight device reported by brightnessctl;
+install brightnessctl and grant the desktop user backlight access (for example
+through your distribution's udev or logind configuration). No device or missing
+brightnessctl is shown as unavailable; permission errors are shown after an
+attempt. Adjustments are deferred while the worker is busy and never set zero.
+External monitors without a kernel backlight device are not supported. The Wi-Fi and Bluetooth pages use the
 same tiles for radio power, with compact network and device rows that show
 connection status and a Connect/Disconnect button. Choose Details (the chevron
 on narrow windows) for Wi-Fi passwords or Bluetooth pairing; hover that control
@@ -122,6 +128,9 @@ action runs are retained and sent when the worker becomes free. Right-click
 volume to mute, scroll it to adjust by 2%, or right-click network/Bluetooth to
 toggle the radio directly. Lock starts the external mel locker after preparing
 the English XKB layout and server-side Win+Space shortcut; see ../dwm/README.
+Right-click Lock to open the CUI session menu, with desktop settings, lock, and
+the external `mel --power` menu for shutdown/restart. These actions require the
+existing external mel executable; the bar is not a lock screen.
 NetworkManager/nmcli, BlueZ/
 bluetoothctl and PulseAudio or PipeWire/pactl are needed for their respective
 controls. Passwords are sent via a private pipe rather than command arguments;

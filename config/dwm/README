@@ -246,7 +246,8 @@ launched from a separate dashboard executable:
   Network and device rows show connection status and a Connect/Disconnect
   button beside Details. Expand Details for Wi-Fi passwords or Bluetooth pairing;
   hover the details control to see a truncated name. Scans show a CUI orbit;
-  the Sound page uses a CUI knob for the default output volume.
+  the Sound page uses a CUI knob for the default output volume. Overview and
+  Display include a brightness slider when a backlight is detected.
   Narrow windows use compact icon navigation.
 
 Both use nmcli (NetworkManager), bluetoothctl (BlueZ), and pactl (PulseAudio
@@ -259,6 +260,13 @@ connection editor for enterprise credentials or hidden networks. Bluetooth
 pairing requiring PIN or confirmation needs a separate running pairing agent,
 for example Blueman. Backend and permission failures are displayed.
 
+The CUI dashboard and bar popup use optional brightnessctl for the first Linux
+backlight device, not keyboard LEDs. Install it and grant the session user
+backlight access via your distribution's udev or logind configuration. Missing
+hardware or brightnessctl leaves the control unavailable; permission failures
+are reported. The slider never deliberately sets brightness to zero. External
+monitors without a kernel backlight device are not supported.
+
 The native version is part of the normal dwm build and needs no extra UI
 library. To additionally build the CUI version, install CMake, Git, a C
 compiler, pthreads, and the X11 development libraries required by CUI. From
@@ -268,7 +276,7 @@ config/dwm, fetch and build the pinned CUI revision (currently commit
     cmake -S dashboard -B dashboard/build
     cmake --build dashboard/build --target cui
     cmake --build dashboard/build --target dwm-launcher
-    cmake --build dashboard/build --target dashboard-radio-tile-test dashboard-home-test dashboard-device-list-test dashboard-components-test
+    cmake --build dashboard/build --target dashboard-radio-tile-test dashboard-home-test dashboard-device-list-test dashboard-components-test dashboard-brightness-test
     ctest --test-dir dashboard/build --output-on-failure
     make clean
     make CUI=1
