@@ -67,7 +67,8 @@ typedef struct {
 typedef struct { Window win; int selected, urgent; char title[160], class_name[96]; } DockItem;
 typedef struct { DockItem items[DWM_DOCK_MAX_WINDOWS]; int available, count, truncated; } DockData;
 typedef struct { Window win; int mapped; } TrayIcon;
-typedef struct { Window win; int id, x, y, width, height, mapped, fullscreen; unsigned long active, occupied, urgent; } Panel;
+typedef struct DesktopDock DesktopDock;
+typedef struct { Window win; int id, x, y, width, height, mapped, fullscreen; unsigned long active, occupied, urgent; DesktopDock *dock; } Panel;
 typedef struct {
     Display *dpy;
     int screen, width;
@@ -424,6 +425,7 @@ static int panel_index(Bar *b, Window w) {
 }
 static void close_popup(Bar *b);
 static void close_tooltip(Bar *b);
+static void desktop_dock_destroy(Bar *b, Panel *p);
 /* Accept the old geometry-only protocol too, so upgrading the bar first is safe. */
 static int workspace_header(const unsigned long *v, unsigned long n, int *count, int *stride) {
     if (n < 3 || (v[0] != 2 && v[0] != 3)) return 0;
@@ -471,7 +473,7 @@ static void read_workspace(Bar *b) {
             }
             if (is_new || old_id != p->id || was_uninitialized || old_x != p->x || old_y != p->y || old_width != p->width) send_command(b, 2, (long)p->win, p->id);
         }
-        for (i = count; i < b->panel_count; i++) XDestroyWindow(b->dpy, b->panels[i].win);
+        for (i = count; i < b->panel_count; i++) { desktop_dock_destroy(b, &b->panels[i]); XDestroyWindow(b->dpy, b->panels[i].win); }
         b->panel_count = count;
         use_panel(b, 0); position_icons(b);
     }
@@ -1445,6 +1447,7 @@ static void hover_panel(Bar *b, int index, int x) {
     XMapRaised(b->dpy, b->tooltip); if (!draw_tooltip(b)) close_tooltip(b);
     use_panel(b, 0);
 }
+#include "desktop_dock.h"
 static int draw(Bar *b) {
     XImage *image = XCreateImage(b->dpy, DefaultVisual(b->dpy, b->screen), DefaultDepth(b->dpy, b->screen),
                                  ZPixmap, 0, NULL, b->width, HEIGHT, 32, 0);
@@ -1568,6 +1571,7 @@ int main(void) {
         struct timeval timeout; time_t now = time(NULL);
         if (now >= next_stats) { read_stats(&b); next_stats = now + 1; dirty = 1; }
         if (dirty) {
+            for (i = 0; i < b.panel_count; i++) desktop_dock_sync(&b, i, 0);
             for (i = 0; i < b.panel_count; i++) {
                 use_panel(&b, i);
                 if (b.panels[i].mapped && !draw(&b)) { fprintf(stderr, "cui-bar: unsupported X11 visual or allocation failure\n"); result = 1; running = 0; break; }
@@ -1579,6 +1583,7 @@ int main(void) {
             if (b.tooltip && !draw_tooltip(&b)) close_tooltip(&b);
         }
         if (b.popup && b.popup_dirty) { if (!draw_popup(&b)) close_popup(&b); b.popup_dirty = 0; }
+        for (i = 0; i < b.panel_count; i++) if (b.panels[i].dock && b.panels[i].dock->dirty) desktop_dock_draw(&b, i);
         FD_ZERO(&fds); FD_SET(xfd, &fds);
         if (b.worker_fd >= 0) { FD_SET(b.worker_fd, &fds); if (b.worker_fd > maxfd) maxfd = b.worker_fd; }
         if (b.island_fd >= 0) { FD_SET(b.island_fd, &fds); if (b.island_fd > maxfd) maxfd = b.island_fd; }
@@ -1589,7 +1594,16 @@ int main(void) {
         else if (b.popup && b.worker_busy && (popup_state.wifi_scanning || popup_state.bluetooth_scanning) && timeout.tv_sec > 0) {
             timeout.tv_sec = 0; timeout.tv_usec = 50000;
         } else if (b.popup && timeout.tv_sec > 0) { timeout.tv_sec = 0; timeout.tv_usec = 250000; }
+        for (i = 0; i < b.panel_count; i++) {
+            DesktopDock *d = b.panels[i].dock;
+            if (d && d->mapped && (d->mouse_inside || island_now() < d->settle_until) &&
+                (timeout.tv_sec > 0 || timeout.tv_usec > 33333)) { timeout.tv_sec = 0; timeout.tv_usec = 33333; break; }
+        }
         ready = XPending(b.dpy) ? 0 : select(maxfd + 1, &fds, NULL, NULL, &timeout);
+        if (ready == 0) for (i = 0; i < b.panel_count; i++) {
+            DesktopDock *d = b.panels[i].dock;
+            if (d && d->mapped && (d->mouse_inside || island_now() < d->settle_until)) d->dirty = 1;
+        }
         if (ready == 0 && b.popup) b.popup_dirty = 1;
         if (ready == 0 && (b.island.playing || b.island_notice_until > island_now())) dirty = 1;
         if (ready < 0 && errno != EINTR) { fprintf(stderr, "cui-bar: select: %s\n", strerror(errno)); result = 1; break; }
@@ -1656,6 +1670,7 @@ int main(void) {
             XEvent e; int index;
             XNextEvent(b.dpy, &e);
             if (b.popup && e.xany.window == b.popup) { popup_event(&b, &e); continue; }
+            if ((index = desktop_dock_index(&b, e.xany.window)) >= 0) { desktop_dock_event(&b, index, &e); continue; }
             if (e.type == Expose && e.xexpose.window == b.tooltip && e.xexpose.count == 0) { if (!draw_tooltip(&b)) close_tooltip(&b); }
             else if (e.type == MotionNotify && (index = panel_index(&b, e.xmotion.window)) >= 0) hover_panel(&b, index, e.xmotion.x);
             else if (e.type == EnterNotify && (index = panel_index(&b, e.xcrossing.window)) >= 0) hover_panel(&b, index, e.xcrossing.x);
@@ -1672,12 +1687,21 @@ int main(void) {
                 remove_icon(&b, index); dirty = 1;
             } else if (e.type == PropertyNotify && e.xproperty.window == b.root && e.xproperty.atom == b.state_atom) {
                 close_tooltip(&b); read_workspace(&b); dirty = 1;
+                for (i = 0; i < b.panel_count; i++) {
+                    desktop_dock_sync(&b, i, 0);
+                    if (b.panels[i].dock) send_command(&b, DWM_DOCK_REGISTER_COMMAND, (long)b.panels[i].dock->win, b.panels[i].id);
+                }
             } else if (e.type == PropertyNotify && e.xproperty.window == b.root && e.xproperty.atom == b.dock_atom) {
                 if (b.popup && b.popup_dock) { dock_read(&b); b.popup_dirty = 1; }
+                for (i = 0; i < b.panel_count; i++) desktop_dock_sync(&b, i, 1);
             } else if (e.type == PropertyNotify && e.xproperty.window == b.root && e.xproperty.atom == b.wm_atom) {
                 if (b.popup && b.popup_keymap) { keymap_read(&b); b.popup_dirty = 1; }
                 if (b.popup && b.popup_dock) { dock_read(&b); b.popup_dirty = 1; }
-                for (i = 0; i < b.panel_count; i++) send_command(&b, 2, (long)b.panels[i].win, b.panels[i].id);
+                for (i = 0; i < b.panel_count; i++) {
+                    send_command(&b, 2, (long)b.panels[i].win, b.panels[i].id);
+                    desktop_dock_sync(&b, i, 1);
+                    if (b.panels[i].dock) send_command(&b, DWM_DOCK_REGISTER_COMMAND, (long)b.panels[i].dock->win, b.panels[i].id);
+                }
             } else if (e.type == PropertyNotify && (index = icon_index(&b, e.xproperty.window)) >= 0 && e.xproperty.atom == b.xembed_info) {
                 int mapped = icon_mapped(&b, b.icons[index].win);
                 if (mapped != b.icons[index].mapped) { b.icons[index].mapped = mapped; position_icons(&b); dirty = 1; }
@@ -1701,10 +1725,10 @@ cleanup:
         XRemoveFromSaveSet(b.dpy, b.icons[i].win);
     }
     if (b.ui && b.album_texture) cui_image_destroy(b.ui, b.album_texture);
+    for (i = 0; i < b.panel_count; i++) { desktop_dock_destroy(&b, &b.panels[i]); if (b.panels[i].win) XDestroyWindow(b.dpy, b.panels[i].win); }
     if (b.ui) cui_destroy(b.ui);
     if (b.renderer) cui_sw_destroy(b.renderer);
     if (b.gc) XFreeGC(b.dpy, b.gc);
-    for (i = 0; i < b.panel_count; i++) if (b.panels[i].win) XDestroyWindow(b.dpy, b.panels[i].win);
     XCloseDisplay(b.dpy);
     return result;
 }

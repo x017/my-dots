@@ -42,17 +42,20 @@ static void dock_window_info(Bar *b, DockItem *item) {
     if (hint.res_name) XFree(hint.res_name);
     if (!item->title[0]) copystr(item->title, sizeof item->title, item->class_name[0] ? item->class_name : "Window");
 }
-static void dock_read(Bar *b) {
+static void dock_load(Bar *b, int monitor, DockData *result) {
     Atom type; int format, i; unsigned long n, left; unsigned char *data = NULL;
     Window owner = bar_wm_owner(b); DockData next = {0};
     if (owner && XGetWindowProperty(b->dpy, b->root, b->dock_atom, 0, 4 + DWM_DOCK_MAX_WINDOWS * 3,
                                     False, XA_CARDINAL, &type, &format, &n, &left, &data) == Success &&
         data && type == XA_CARDINAL && format == 32 && !left &&
-        dock_decode(&next, (unsigned long *)data, n, owner, b->popup_monitor)) {
+        dock_decode(&next, (unsigned long *)data, n, owner, monitor)) {
         for (i = 0; i < next.count; i++) dock_window_info(b, &next.items[i]);
     }
     if (data) XFree(data);
-    b->dock_data = next; b->dock_generation++;
+    *result = next;
+}
+static void dock_read(Bar *b) {
+    dock_load(b, b->popup_monitor, &b->dock_data); b->dock_generation++;
 }
 static const char *dock_icon(const char *name) {
     if (keymap_match(name, "firefox") || keymap_match(name, "chrome") || keymap_match(name, "browser")) return CUI_ICON_GLOBE;

@@ -361,7 +361,9 @@ default folder is empty it also checks ~/Pictures/Wallpapers,
 ~/Pictures/wallpapers and ~/wallpapers. DWM_WALLPAPERS_DIR explicitly selects
 a folder and disables this fallback.
 
-The CUI bar's Open windows dock uses a versioned, bounded snapshot of visible
-managed windows per monitor. dwm validates focus requests against the current
-monitor and workspace and preserves fullscreen focus locking. Rebuild and
-restart both dwm and the bar to enable it.
+The CUI bar's bottom-centered desktop dock uses a versioned, bounded snapshot
+of visible managed windows per monitor. dwm validates focus requests against
+the current monitor and workspace and preserves fullscreen focus locking. It
+reserves a bottom strip for the dock and releases it when the bar exits; the
+dock hides during fullscreen. Rebuild and restart both dwm and the bar to
+enable it.

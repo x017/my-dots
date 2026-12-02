@@ -108,12 +108,16 @@ that the diagram cannot show. It is read-only and does not include shortcuts
 from other programs. Unknown custom dwm functions are labelled as custom.
 Build and restart both dwm and the bar to enable the feature; older dwm builds
 show an unavailable message instead of guessed shortcuts. Click a
-workspace to view it on that monitor. Right-click the workspace rail, or use
-Open windows in the session menu, to open a paged dock of windows visible on
-that monitor's current workspace. It follows live dwm changes and focuses a
-chosen window after closing the popup. Icons are generic class-based symbols,
-not installed application icons. A missing or older dwm shows an unavailable
-message; snapshots above 128 windows report truncation. Click volume, network or
+workspace to view it on that monitor. A persistent desktop dock is centered at
+the bottom of each monitor and shows its current workspace's open windows.
+Click an icon to focus its window; hover for its title. The grid icon opens the
+full window list, and scrolling over the dock changes pages when needed. The
+dock hides for fullscreen windows. dwm reserves space for it so tiled windows
+are not covered; floating windows can overlap it. The dock requires X Shape; if
+unavailable, use Open windows in the session menu or right-click the workspace
+rail instead. Icons are generic class-based symbols, not installed application
+icons. An older or missing dwm shows an unavailable message in the window list;
+snapshots above 128 windows report truncation. Click volume, network or
 Bluetooth to open the bar's integrated CUI control popup on that monitor. Hover
 the clock for a dot-matrix time display and calendar preview; click it to open
 the interactive CUI month calendar with previous, next and today controls. No calendar-event source is

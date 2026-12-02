@@ -153,8 +153,8 @@ struct Monitor {
   float mfact;
   int nmaster;
   int num;
-  Window externalbar;
-  int externalbarheight;
+  Window externalbar, externaldock;
+  int externalbarheight, externaldockheight;
   int mx, my, mw, mh; /* screen size */
   int wx, wy, ww, wh; /* window area  */
   int gappx;          /* gaps between windows */
@@ -1682,6 +1682,14 @@ void clientmessage(XEvent *e) {
         if (selmon != m) { unfocus(selmon->sel, 1); selmon = m; }
         focus(target); restack(m);
       }
+    } else if (cme->data.l[0] == DWM_DOCK_REGISTER_COMMAND && m) {
+      XWindowAttributes a; Window w = (Window)(uint32_t)cme->data.l[1]; int reserve;
+      if (w && XGetWindowAttributes(dpy, w, &a) &&
+          (reserve = dock_reserve_geometry(m->mx, m->my, m->mw, m->mh, a.x, a.y, a.width, a.height, a.override_redirect)) &&
+          (m->externaldock != w || m->externaldockheight != reserve)) {
+        m->externaldock = w; m->externaldockheight = reserve;
+        updateworkarea(m); arrange(m); publishbar();
+      }
     } else if (cme->data.l[0] == DWM_BAR_PALETTE_COMMAND) {
       long action = cme->data.l[1];
       Arg arg = {0};
@@ -1852,10 +1860,10 @@ void destroynotify(XEvent *e) {
   {
     Monitor *m;
     for (m = mons; m; m = m->next)
-      if (ev->window == m->externalbar) {
-        m->externalbar = None; m->externalbarheight = 0;
+      if (ev->window == m->externalbar || ev->window == m->externaldock) {
+        if (ev->window == m->externalbar) { m->externalbar = None; m->externalbarheight = 0; }
+        if (ev->window == m->externaldock) { m->externaldock = None; m->externaldockheight = 0; }
         updateworkarea(m); arrange(m); publishbar();
-        break;
       }
   }
   if ((c = wintoclient(ev->window)))
@@ -3215,6 +3223,8 @@ void updateworkarea(Monitor *m) {
     m->wy += m->externalbarheight;
     m->wh -= m->externalbarheight;
   }
+  if (m->externaldock && m->externaldockheight > 0 && m->externaldockheight < m->wh)
+    m->wh -= m->externaldockheight;
 }
 
 void updateclientlist(void) {
