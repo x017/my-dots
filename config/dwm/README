@@ -242,8 +242,10 @@ launched from a separate dashboard executable:
   interface is compiled into dwm; its event loop runs in a forked child with
   a separate floating X11 window so the window manager remains responsive.
   It uses the same sidebar and overview as the bar dashboard, with CUI control
-  tiles for Wi-Fi and Bluetooth power and separate buttons for settings;
-  narrow windows use compact icon navigation.
+  tiles for Wi-Fi and Bluetooth power and separate buttons for settings.
+  Network and device rows show connection status, with details and actions
+  expanding in place; hover the details control to see a truncated name.
+  Narrow windows use compact icon navigation.
 
 Both use nmcli (NetworkManager), bluetoothctl (BlueZ), and pactl (PulseAudio
 or PipeWire's PulseAudio compatibility service). These services must be
@@ -263,7 +265,7 @@ config/dwm, fetch and build the pinned CUI revision, then build dwm:
     cmake -S dashboard -B dashboard/build
     cmake --build dashboard/build --target cui
     cmake --build dashboard/build --target dwm-launcher
-    cmake --build dashboard/build --target dashboard-radio-tile-test dashboard-home-test
+    cmake --build dashboard/build --target dashboard-radio-tile-test dashboard-home-test dashboard-device-list-test
     ctest --test-dir dashboard/build --output-on-failure
     make clean
     make CUI=1
