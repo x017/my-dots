@@ -35,6 +35,7 @@
 #include "island.h"
 #include "notification_live.h"
 #include "album_fetch.h"
+#include "weather.h"
 
 #define HEIGHT 28
 #define TOP_GAP 8
@@ -97,6 +98,7 @@ typedef struct {
     KeymapData keymap;
     DockData dock_data; unsigned long dock_generation, dock_press_generation;
     int dock_page, dock_press_page, dock_mouse_in_progress;
+    Weather weather; int weather_fd;
     int island_fd, island_initialized, island_live; double island_notice_until; IslandFrame island;
     cui_ctx *popup_ui; double popup_frame_at, tooltip_frame_at;
     cui_texture album_texture; char album_url[1024]; int album_fd; unsigned int album_serial;
@@ -334,6 +336,25 @@ static int start_island(Bar *b) {
     if (child < 0) { close(fd[0]); return 0; }
     fcntl(fd[0], F_SETFL, fcntl(fd[0], F_GETFL) | O_NONBLOCK);
     b->island_fd = fd[0]; return 1;
+}
+static int start_weather(Bar *b) {
+    int fd[2], configured; double lat, lon; pid_t child;
+    configured = weather_location(getenv("CUI_WEATHER_LATITUDE"), getenv("CUI_WEATHER_LONGITUDE"), &lat, &lon);
+    if (configured <= 0) { b->weather.invalid = configured < 0; return 1; }
+    b->weather.configured = 1;
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, fd) < 0) return 0;
+    fcntl(fd[0], F_SETFD, FD_CLOEXEC); fcntl(fd[1], F_SETFD, FD_CLOEXEC);
+    child = fork();
+    if (!child) {
+        close(fd[0]); close(ConnectionNumber(b->dpy));
+        if (b->worker_fd >= 0) close(b->worker_fd);
+        if (b->island_fd >= 0) close(b->island_fd);
+        if (b->live_fd >= 0) close(b->live_fd);
+        if (b->album_fd >= 0) close(b->album_fd);
+        weather_worker(fd[1], lat, lon);
+    }
+    close(fd[1]); if (child < 0) { close(fd[0]); return 0; }
+    fcntl(fd[0], F_SETFL, fcntl(fd[0], F_GETFL) | O_NONBLOCK); b->weather_fd=fd[0]; return 1;
 }
 static int start_album(Bar *b) {
     int fd[2]; pid_t child;
@@ -692,7 +713,7 @@ static void open_popup(Bar *b, int page) {
     XSetWindowAttributes attr; cui_renderer_iface iface;
     Panel *p = &b->panels[b->current];
     int max_width = page == 4 ? 360 : page == 6 || page == 7 ? 400 : page == 8 ? 820 : page == 9 ? 560 : 490;
-    int max_height = page == 4 ? 340 : page == 6 || page == 7 ? 480 : page == 8 ? 700 : page == 9 ? 520 : 650;
+    int max_height = page == 4 ? 450 : page == 6 || page == 7 ? 480 : page == 8 ? 700 : page == 9 ? 520 : 650;
     int width = p->width < max_width ? p->width : max_width;
     int height = p->height - HEIGHT - 12;
     if (height > max_height) height = max_height;
@@ -722,6 +743,13 @@ static void open_popup(Bar *b, int page) {
     cui_input_focus(b->popup_ui, true);
 }
 static void calendar_page(cui_ctx *ui, Bar *b) {
+    cui_row(ui, .width = CUI_FILL, .gap = 8, .align = CUI_ALIGN_CENTER) {
+        cui_text(ui, weather_icon(&b->weather), .font = CUI_FONT_ICONS, .size = 16, .color = CUI_COLOR_INFO);
+        if (b->weather.available) cui_textf(ui, "%.1f °C · %s%s", b->weather.temperature, weather_description(b->weather.code), b->weather.stale ? " · cached" : "");
+        else if (b->weather.invalid) cui_secondary(ui, "Weather location is invalid.");
+        else if (b->weather.configured) cui_secondary(ui, "Weather unavailable or loading.");
+        else cui_secondary(ui, "Weather is off until a location is configured.");
+    }
     /* The widget owns navigation; the displayed month and selected day are
      * stored per popup rather than shared across bar instances. */
     cui_month_calendar(ui, "month", &b->calendar_month, NULL, 0,
@@ -1070,7 +1098,7 @@ static void popup_event(Bar *b, XEvent *e) {
 
 /* A left-hand workspace rail, optional telemetry, then a compact control dock.
  * The same geometry drives painting, hit testing and tray placement. */
-typedef struct { int stats, tags, audio, dashboard, network, network_width, bluetooth, tray, clock, language, lock, island, island_width; } Layout;
+typedef struct { int stats, weather, tags, audio, dashboard, network, network_width, bluetooth, tray, clock, language, lock, island, island_width; } Layout;
 static Layout layout(const Bar *b) {
     Layout l; int right = b->width - PAD;
     l.lock = right - 28; right = l.lock - 4;
@@ -1086,7 +1114,8 @@ static Layout layout(const Bar *b) {
     {
         int left = l.tags + b->tag_count * 28 + 8, right_limit = l.tray - 6;
         l.stats = right_limit - left >= 470;
-        if (l.stats) left = l.tags + b->tag_count * 28 + 22 + 296;
+        l.weather = l.stats && b->weather.configured && right_limit - left >= 545;
+        if (l.stats) left = l.tags + b->tag_count * 28 + 22 + 296 + (l.weather ? 75 : 0);
         l.island_width = right_limit - left;
         if (l.island_width > 320) l.island_width = 320;
         if (l.island_width < 28) l.island_width = 0;
@@ -1221,7 +1250,7 @@ static void paint(cui_ctx *ui, cui_rect r, void *user) {
     if (l.stats) {
         int x = l.tags + b->tag_count * 28 + 22;
         /* Telemetry reads like a compact instrument strip rather than stacked labels. */
-        cui_draw_rect(ui, (cui_rect){x - 5, 3, 295, 22}, CUI_CORNERS(8), CUI_RGB(0x121417));
+        cui_draw_rect(ui, (cui_rect){x - 5, 3, 295 + (l.weather ? 75 : 0), 22}, CUI_CORNERS(8), CUI_RGB(0x121417));
         icon(ui, x + 3, 8, 12, blue, CUI_ICON_CPU);
         if (b->cpu >= 0) snprintf(text, sizeof text, "%d%%", b->cpu); else strcpy(text, "--");
         label(ui, x + 20, 8, 11, fg, text); divider(ui, x + 69);
@@ -1235,6 +1264,12 @@ static void paint(cui_ctx *ui, cui_rect r, void *user) {
             divider(ui, x + 219); icon(ui, x + 228, 8, 12, blue, CUI_ICON_BATTERY);
             snprintf(text, sizeof text, "%d%%", b->battery);
             label(ui, x + 245, 8, 11, b->battery <= 15 ? CUI_RGB(0xb86a6a) : fg, text);
+        }
+        if (l.weather) {
+            divider(ui, x + 294); icon(ui, x + 302, 8, 12, blue, weather_icon(&b->weather));
+            if (b->weather.available) snprintf(text, sizeof text, "%.0f C%s", b->weather.temperature, b->weather.stale ? "*" : "");
+            else strcpy(text, "-- C");
+            label(ui, x + 319, 8, 11, fg, text);
         }
     }
     paint_island(ui, b, l);
@@ -1256,13 +1291,14 @@ static void paint(cui_ctx *ui, cui_rect r, void *user) {
     label(ui, l.clock + 22, 8, 11, white, b->clock);
     icon(ui, l.lock + 7, 7, 14, muted, CUI_ICON_LOCK);
 }
-enum { TIP_NONE, TIP_CPU, TIP_MEMORY, TIP_TEMP, TIP_BATTERY, TIP_SOUND, TIP_NETWORK, TIP_BT, TIP_CLOCK, TIP_LANGUAGE, TIP_LOCK, TIP_DASHBOARD, TIP_ISLAND };
+enum { TIP_NONE, TIP_CPU, TIP_MEMORY, TIP_TEMP, TIP_BATTERY, TIP_WEATHER, TIP_SOUND, TIP_NETWORK, TIP_BT, TIP_CLOCK, TIP_LANGUAGE, TIP_LOCK, TIP_DASHBOARD, TIP_ISLAND };
 static int hover_kind(const Bar *b, int x) {
     Layout l = layout(b); int sx = l.tags + b->tag_count * 28 + 22;
     if (l.stats && x >= sx && x < sx + 75) return TIP_CPU;
     if (l.stats && x >= sx + 75 && x < sx + 150) return TIP_MEMORY;
     if (l.stats && x >= sx + 150 && x < sx + 225) return TIP_TEMP;
     if (l.stats && b->battery >= 0 && x >= sx + 225 && x < sx + 295) return TIP_BATTERY;
+    if (l.weather && x >= sx + 295 && x < sx + 370) return TIP_WEATHER;
     if (l.island_width && x >= l.island && x < l.island + l.island_width) return TIP_ISLAND;
     if (x >= l.dashboard && x < l.dashboard + 32) return TIP_DASHBOARD;
     if (x >= l.audio && x < l.audio + 62) return TIP_SOUND;
@@ -1297,6 +1333,11 @@ static void simple_tooltip(cui_ctx *ui, const Bar *b) {
         if (b->temperature >= 0) snprintf(line, sizeof line, "%d °C", b->temperature);
         else strcpy(line, "Sensor unavailable");
         detail = line; hint = "CPU temperature sensor"; break;
+    case TIP_WEATHER:
+        title = "Weather"; glyph = weather_icon(&b->weather);
+        if (b->weather.available) snprintf(line, sizeof line, "%.1f °C  ·  %s", b->weather.temperature, weather_description(b->weather.code));
+        else strcpy(line, "Weather unavailable");
+        detail = line; hint = b->weather.stale ? "Last update failed · showing cached weather" : "Current weather · Open-Meteo"; break;
     case TIP_SOUND:
         title = "Sound"; glyph = b->snapshot.muted ? CUI_ICON_VOLUME_X : CUI_ICON_VOLUME_2;
         if (b->snapshot.audio_available) snprintf(line, sizeof line, "%d%%  ·  %s", b->snapshot.volume, b->snapshot.muted ? "Muted" : "Default output");
@@ -1558,7 +1599,7 @@ int main(void) {
     Bar b = {0}; XSetWindowAttributes attr; WorkerFrame incoming; size_t received = 0;
     time_t next_stats = 0; int dirty = 1, i, result = 0;
     cui_renderer_iface iface;
-    b.worker_fd = b.island_fd = b.live_fd = b.album_fd = -1; b.cpu = b.memory = b.temperature = b.battery = -1;
+    b.worker_fd = b.island_fd = b.live_fd = b.album_fd = b.weather_fd = -1; b.cpu = b.memory = b.temperature = b.battery = -1;
     b.tag_count = 9; strcpy(b.clock, "--:--"); strcpy(b.language, "--");
     signal(SIGINT, terminate); signal(SIGTERM, terminate); signal(SIGCHLD, SIG_IGN); signal(SIGPIPE, SIG_IGN);
     b.dpy = XOpenDisplay(NULL);
@@ -1607,6 +1648,7 @@ int main(void) {
     if (!start_island(&b)) fprintf(stderr, "cui-bar: could not start island worker\n");
     if (!start_live(&b)) fprintf(stderr, "cui-bar: could not start live notification monitor\n");
     if (!start_album(&b)) fprintf(stderr, "cui-bar: could not start album artwork worker\n");
+    if (!start_weather(&b)) fprintf(stderr, "cui-bar: could not start weather worker\n");
     while (running) {
         fd_set fds; int xfd = ConnectionNumber(b.dpy), maxfd = xfd, ready;
         struct timeval timeout; time_t now = time(NULL);
@@ -1630,6 +1672,7 @@ int main(void) {
         if (b.island_fd >= 0) { FD_SET(b.island_fd, &fds); if (b.island_fd > maxfd) maxfd = b.island_fd; }
         if (b.live_fd >= 0) { FD_SET(b.live_fd, &fds); if (b.live_fd > maxfd) maxfd = b.live_fd; }
         if (b.album_fd >= 0) { FD_SET(b.album_fd, &fds); if (b.album_fd > maxfd) maxfd = b.album_fd; }
+        if (b.weather_fd >= 0) { FD_SET(b.weather_fd, &fds); if (b.weather_fd > maxfd) maxfd = b.weather_fd; }
         timeout.tv_sec = next_stats > now ? next_stats - now : 0; timeout.tv_usec = 0;
         if ((b.island.playing || b.island_notice_until > island_now()) && timeout.tv_sec > 0) { timeout.tv_sec = 0; timeout.tv_usec = 33333; }
         else if (b.popup && b.worker_busy && (popup_state.wifi_scanning || popup_state.bluetooth_scanning) && timeout.tv_sec > 0) {
@@ -1651,6 +1694,13 @@ int main(void) {
             if (!draw_tooltip(&b)) close_tooltip(&b);
         if (ready == 0 && (b.island.playing || b.island_notice_until > island_now())) dirty = 1;
         if (ready < 0 && errno != EINTR) { fprintf(stderr, "cui-bar: select: %s\n", strerror(errno)); result = 1; break; }
+        if (ready > 0 && b.weather_fd >= 0 && FD_ISSET(b.weather_fd, &fds)) {
+            Weather weather; ssize_t n = recv(b.weather_fd, &weather, sizeof weather, 0);
+            if (n == sizeof weather) { b.weather = weather; dirty = 1; if (b.popup) b.popup_dirty = 1; }
+            else if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) {
+                close(b.weather_fd); b.weather_fd = -1; if (b.weather.available) b.weather.stale = 1; dirty = 1;
+            }
+        }
         if (ready > 0 && b.album_fd >= 0 && FD_ISSET(b.album_fd, &fds)) {
             ArtReply reply; ssize_t n = recv(b.album_fd, &reply, sizeof reply, 0);
             if (n == sizeof reply) {
@@ -1763,6 +1813,7 @@ cleanup:
     if (b.island_fd >= 0) close(b.island_fd);
     if (b.live_fd >= 0) close(b.live_fd);
     if (b.album_fd >= 0) close(b.album_fd);
+    if (b.weather_fd >= 0) close(b.weather_fd);
     if (b.selection && XGetSelectionOwner(b.dpy, b.selection) == b.win) XSetSelectionOwner(b.dpy, b.selection, None, CurrentTime);
     for (i = 0; i < b.count; i++) {
         XReparentWindow(b.dpy, b.icons[i].win, b.root, 0, 0);

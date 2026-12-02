@@ -54,8 +54,7 @@ CPU, memory, temperature and clock refresh every second. CPU temperature uses
 CPU-labelled hwmon sensors, then CPU thermal zones; set CUI_BAR_TEMP_PATH to a
 specific readable sysfs temperature input if detection is unsuitable. A single-threaded software CUI
 renderer draws only after changes or refreshes; no continuously running GPU
-render loop is required. The open control popup refreshes four times per
-second for interaction and animations. Narrow screens hide the left stats
+render loop is required. CUI animations and tooltip timers request frames as needed. Narrow screens hide the left stats
 when space is needed. Multi-monitor support requires dwm built with Xinerama.
 
 The island uses `playerctl` and an MPRIS-compatible player for track metadata
@@ -212,3 +211,16 @@ Persian-capable system font fallback. Install fontconfig and a font such as
 DejaVu Sans or Noto Sans Arabic; optionally set CUI_PERSIAN_FONT to a font file.
 Reconfigure and rebuild the bar after updating. Editable fields still have
 CUI's left-to-right caret/typing limitations; this does not translate the UI.
+
+Weather (optional)
+
+Weather is off by default. To opt in, set CUI_WEATHER_LATITUDE and
+CUI_WEATHER_LONGITUDE to decimal coordinates in the dwm session environment
+before starting the bar, for example CUI_WEATHER_LATITUDE=52.37 and
+CUI_WEATHER_LONGITUDE=4.90. Restart the bar after changing them. Only when
+both values are valid, the bar sends them to Open-Meteo over HTTPS with curl
+to obtain the current temperature and weather code, refreshing every 15
+minutes. It does not infer your location. Missing curl, network errors, or
+invalid responses show weather as unavailable; a failed refresh marks a
+previous reading as cached. The clock popup shows the status even on narrow
+monitors; a wide bar also shows temperature and a weather hover.

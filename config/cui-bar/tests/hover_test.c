@@ -8,12 +8,13 @@ static void frame(cui_ctx *ui, Bar *b) {
     cui_begin_frame(ui, 1.0f / 60); tooltip_content(ui, b); cui_end_frame(ui);
 }
 int main(void) {
-    const int kinds[] = {TIP_CPU, TIP_MEMORY, TIP_TEMP, TIP_BATTERY, TIP_SOUND, TIP_NETWORK,
+    const int kinds[] = {TIP_CPU, TIP_MEMORY, TIP_TEMP, TIP_BATTERY, TIP_WEATHER, TIP_SOUND, TIP_NETWORK,
                          TIP_BT, TIP_CLOCK, TIP_LANGUAGE, TIP_LOCK, TIP_DASHBOARD, TIP_ISLAND};
     int widths[] = {280, 340}; int k, z, i; Bar b = {0};
     cui_sw_renderer *r = cui_sw_create();
     cui_ctx *ui = cui_create(&(cui_ctx_desc){.renderer = cui_sw_iface(r), .theme = CUI_THEME_DARK});
     assert(r && ui); style(ui); cui_set_reduced_motion(ui, true);
+    b.weather.configured = b.weather.available = 1; b.weather.temperature = 18.5; b.weather.code = 2;
     b.cpu = 53; b.memory = 40; b.battery = 80; b.temperature = 42;
     b.memory_total_kb = 16 * 1048576UL; b.memory_used_kb = 6 * 1048576UL;
     b.core_count = b.core_seen = MAX_CPU_THREADS;
