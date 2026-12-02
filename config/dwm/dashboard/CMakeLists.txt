@@ -7,9 +7,10 @@ set(CUI_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(CUI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(CUI_TEXT_SHAPING ON CACHE BOOL "" FORCE)
 set(CUI_PLATFORM x11 CACHE STRING "" FORCE)
+# Keep this revision in sync with config/cui-bar/CMakeLists.txt.
 FetchContent_Declare(cui
   GIT_REPOSITORY https://github.com/yappologistic/CUI.git
-  GIT_TAG 7bb08ff7c56eb912fe7133985f8b7fa65098ea2e)
+  GIT_TAG 40a53bae23d054a6da7cb52d179bce64fed4d4c5)
 FetchContent_MakeAvailable(cui)
 find_package(Threads REQUIRED)
 add_executable(dwm-dashboard dashboard.c)

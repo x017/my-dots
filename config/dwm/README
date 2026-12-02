@@ -262,7 +262,8 @@ for example Blueman. Backend and permission failures are displayed.
 The native version is part of the normal dwm build and needs no extra UI
 library. To additionally build the CUI version, install CMake, Git, a C
 compiler, pthreads, and the X11 development libraries required by CUI. From
-config/dwm, fetch and build the pinned CUI revision, then build dwm:
+config/dwm, fetch and build the pinned CUI revision (currently commit
+`40a53bae`, shared with the bar), then build dwm:
 
     cmake -S dashboard -B dashboard/build
     cmake --build dashboard/build --target cui

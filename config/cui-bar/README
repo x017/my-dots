@@ -23,7 +23,13 @@ headers/libraries required):
     cmake --build config/cui-bar/build
     cmake --install config/cui-bar/build
 
-Then rebuild/install dwm and restart it. When upgrading from an older version,
+Both the bar and CUI dashboard pin CUI to commit `40a53bae` (a post-1.5.0
+revision with the board, dot display, keymap and result-card APIs). Re-run the
+CMake configure and build commands for both projects after upgrading, then
+rebuild/install dwm and restart it. The additional CUI APIs are available to
+future features; their presence does not enable those features by itself.
+
+When upgrading from an older version,
 stop the old bar first (`pkill -x cui-bar`) so it doesn't keep the old IPC
 protocol or retain the tray. If you want the separate CUI dashboard too,
 build dwm with CUI=1 as described in ../dwm/README; otherwise use the normal
@@ -36,9 +42,11 @@ Existing autostart files are not changed. Stop an old tray/bar before testing.
 The bar shows temperature, CPU, memory used in GiB, battery, workspace numbers,
 volume, network state and connected Wi-Fi name, Bluetooth state, clock, XEmbed
 tray icons, language, and lock. Hover over the stats or status modules for
-more detail in square, bar-styled panels; CPU shows per-logical-CPU usage sampled from /proc/stat (not a
-list of process threads), with the first 32 or fewer shown if the screen is
-narrow. Memory is total minus MemAvailable, shown in binary GiB. Long Wi-Fi names are shortened to fit.
+more detail in compact, borderless hover panels with rounded X Shape corners
+when available. CPU shows per-logical-CPU usage sampled from /proc/stat (not a
+list of process threads), with up to eight rows shown within the screen height.
+Memory is total minus MemAvailable, shown in binary GiB. Long Wi-Fi names are
+shortened to fit.
 Stats and status come from /proc, /sys, nmcli, bluetoothctl, pactl and XKB.
 Service commands run in a separate worker about every two seconds (plus command
 time), and after actions, without blocking dwm or the bar's X event loop.
@@ -94,8 +102,8 @@ Click the grid button to open the dashboard, or click the keyboard layout to
 cycle through the XKB layouts actually configured in the session. Click a
 workspace to view it on that monitor. Click volume, network or
 Bluetooth to open the bar's integrated CUI control popup on that monitor. Hover
-the clock for a calendar preview; click it to open the interactive CUI month
-calendar with previous, next and today controls. No calendar-event source is
+the clock for a dot-matrix time display and calendar preview; click it to open
+the interactive CUI month calendar with previous, next and today controls. No calendar-event source is
 connected yet.
 CPU, memory and battery hovers use CUI radial gauges, with battery charge
 status when the kernel reports it. The island panel uses the CUI now-playing

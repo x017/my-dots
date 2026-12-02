@@ -35,7 +35,7 @@ int main(void) {
     snprintf(action_script, sizeof action_script, "#!/bin/sh\ncase \"$1\" in count) printf 'Waiting: 0\\nCurrently displayed: 0\\nHistory: 0\\n';; history-rm) printf '%%s %%s' \"$1\" \"$2\" > '%s';; close-all|history-clear) printf '%%s\\n' \"$1\" >> '%s';; esac\n", logpath, logpath);
     script(dir, "dunstctl", action_script);
     {
-        int pair[2]; IslandRequest action = {ISLAND_NEXT, 0}; pid_t child; struct pollfd poller; FILE *log; char value[32] = {0};
+        int pair[2]; IslandRequest action = {.action = ISLAND_NEXT}; pid_t child; struct pollfd poller; FILE *log; char value[32] = {0};
         assert(!socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair));
         child = fork(); assert(child >= 0);
         if (!child) { close(pair[0]); island_worker(pair[1]); }
@@ -59,7 +59,7 @@ int main(void) {
         assert(poll(&poller, 1, 5000) == 1 && recv(pair[0], &f, sizeof f, 0) == sizeof f);
         memset(value, 0, sizeof value); log = fopen(logpath, "r"); assert(log);
         assert(fgets(value, sizeof value, log)); fclose(log); assert(!strcmp(value, "--player spotify shuffle toggle"));
-        action = (IslandRequest){ISLAND_DISMISS, 42};
+        action = (IslandRequest){.action = ISLAND_DISMISS, .id = 42};
         assert(send(pair[0], &action, sizeof action, 0) == sizeof action);
         assert(poll(&poller, 1, 5000) == 1 && recv(pair[0], &f, sizeof f, 0) == sizeof f);
         memset(value, 0, sizeof value); log = fopen(logpath, "r"); assert(log);

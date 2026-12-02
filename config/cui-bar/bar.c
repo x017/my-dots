@@ -1181,110 +1181,143 @@ static void close_tooltip(Bar *b) {
     if (b->tooltip_ui) cui_destroy(b->tooltip_ui);
     b->tooltip_ui = NULL;
 }
-static void paint_tooltip(cui_ctx *ui, cui_rect r, void *user) {
-    Bar *b = *(Bar **)user; int w = b->tooltip_width, kind = b->tooltip_kind, i;
-    const cui_color fg = CUI_RGB(0xadbac7), muted = CUI_RGB(0x8a949e), blue = CUI_RGB(0x7fa8c9);
-    char line[256]; const char *glyph;
-    (void)r;
-    switch (kind) {
-    case TIP_CPU: glyph = CUI_ICON_CPU; break;
-    case TIP_MEMORY: glyph = CUI_ICON_DATABASE; break;
-    case TIP_TEMP: glyph = CUI_ICON_ACTIVITY; break;
-    case TIP_BATTERY: glyph = CUI_ICON_BATTERY; break;
-    case TIP_SOUND: glyph = b->snapshot.muted ? CUI_ICON_VOLUME_X : CUI_ICON_VOLUME_2; break;
-    case TIP_NETWORK: glyph = b->snapshot.wifi_device[0] ? CUI_ICON_WIFI : CUI_ICON_GLOBE; break;
-    case TIP_BT: glyph = CUI_ICON_LINK; break;
-    case TIP_CLOCK: glyph = CUI_ICON_CLOCK; break;
-    case TIP_LOCK: glyph = CUI_ICON_LOCK; break;
-    case TIP_DASHBOARD: glyph = CUI_ICON_LAYOUT_DASHBOARD; break;
-    case TIP_ISLAND: glyph = CUI_ICON_BELL; break;
-    default: glyph = NULL; break;
-    }
-    /* Square, bar-colored shell with the same inset surface as the bar cells. */
-    cui_draw_rect_border(ui, (cui_rect){0, 0, w, b->tooltip_height}, CUI_CORNERS(0), CUI_RGB(0x090b0d), CUI_RGB(0x2d3035), 1);
-    cui_draw_rect(ui, (cui_rect){5, 5, w - 10, b->tooltip_height - 10}, CUI_CORNERS(0), CUI_RGB(0x121417));
-    if (glyph) icon(ui, 14, 13, 13, blue, glyph);
-    if (kind == TIP_CPU) {
-        int cols = (w - 24) / 85, limit, rows;
-        if (cols < 1) cols = 1;
-        limit = cols * 8; if (limit > b->core_count) limit = b->core_count;
-        rows = (limit + cols - 1) / cols;
-        label(ui, 34, 12, 14, fg, "CPU activity");
-        snprintf(line, sizeof line, "Overall: %s", b->cpu >= 0 ? "" : "unavailable");
-        if (b->cpu >= 0) snprintf(line, sizeof line, "Overall: %d%%  /  %d logical CPUs", b->cpu, b->core_seen);
-        label(ui, 14, 32, 11, muted, line);
-        for (i = 0; i < limit; i++) {
-            int col = i % cols, row = i / cols;
-            if (b->core_load[i] >= 0) snprintf(line, sizeof line, "CPU%-3d %3d%%", b->core_id[i], b->core_load[i]);
-            else snprintf(line, sizeof line, "CPU%-3d  --", b->core_id[i]);
-            label(ui, 14 + col * ((w - 24) / cols), 52 + row * 17, 11, blue, line);
-        }
-        if (b->core_seen > limit) { snprintf(line, sizeof line, "%d of %d logical CPUs shown", limit, b->core_seen); label(ui, 14, 55 + rows * 17, 10, muted, line); }
-        if (!b->core_count) label(ui, 14, 52, 11, muted, "Per-CPU data unavailable");
-    } else if (kind == TIP_MEMORY) {
-        label(ui, 34, 12, 14, fg, "Memory");
-        if (b->memory_total_kb) snprintf(line, sizeof line, "%.2f GiB used  /  %.2f GiB total", b->memory_used_kb / 1048576.0, b->memory_total_kb / 1048576.0);
-        else strcpy(line, "Memory data unavailable");
-        label(ui, 14, 36, 11, blue, line);
-        label(ui, 14, 55, 10, muted, "Used = total minus available (excludes reclaimable cache).");
-    } else {
-        const char *title = "", *detail = "";
-        switch (kind) {
-        case TIP_TEMP: title = "CPU temperature"; if (b->temperature >= 0) snprintf(line, sizeof line, "%d C  /  CPU sensor", b->temperature); else strcpy(line, "No readable CPU temperature sensor"); detail = line; break;
-        case TIP_BATTERY: title = "Battery"; snprintf(line, sizeof line, "%d%% remaining", b->battery); detail = line; break;
-        case TIP_SOUND: title = "Sound"; if (b->snapshot.audio_available) snprintf(line, sizeof line, "%d%%  /  %s", b->snapshot.volume, b->snapshot.muted ? "Muted" : "Default output"); else strcpy(line, "Audio service unavailable"); detail = line; break;
-        case TIP_NETWORK: title = "Network"; detail = network_label(b); break;
-        case TIP_BT: title = "Bluetooth"; detail = !b->snapshot.bluetooth_available ? "Controller unavailable" : b->snapshot.bluetooth_enabled ? "On / click to manage devices" : "Off / right-click to enable"; break;
-        case TIP_CLOCK: title = "Date & time"; { time_t now = time(NULL); struct tm tm; localtime_r(&now, &tm); strftime(line, sizeof line, "%A, %d %B %Y  /  %H:%M", &tm); detail = line; } break;
-        case TIP_LANGUAGE: title = "Keyboard layout"; snprintf(line, sizeof line, "%s  /  click to cycle layouts", b->language); detail = line; break;
-        case TIP_DASHBOARD: title = "Control center"; detail = "Click: dashboard  /  right-click: notifications"; break;
-        case TIP_ISLAND: title = "Music & notifications"; if (b->island.notifications_available) snprintf(line, sizeof line, "%d active, %d in history  /  click to view", b->island.active_count, b->island.history_count); else strcpy(line, "Dunst history unavailable  /  click for details"); detail = line; break;
-        case TIP_LOCK: title = "Lock screen"; detail = "Click to lock"; break;
-        }
-        label(ui, glyph ? 34 : 14, 12, 14, fg, title);
-        cui_push_clip(ui, (cui_rect){14, 35, w - 28, 20});
-        label(ui, 14, 38, 11, blue, detail);
-        cui_pop_clip(ui);
+/* Hover content shares one flat surface, with compact icon tiles and a
+ * readable hierarchy. It is informational only; actions remain on the bar. */
+static void hover_icon(cui_ctx *ui, const char *glyph) {
+    cui_box(ui, .width = CUI_PX(36), .height = CUI_PX(36), .dir = CUI_STACK,
+            .align = CUI_ALIGN_CENTER, .justify = CUI_JUSTIFY_CENTER,
+            .radius = 11, .bg = CUI_RGB(0x23313b)) {
+        cui_text(ui, glyph, .font = CUI_FONT_ICONS, .size = 16, .color = CUI_RGB(0x91b9d5));
     }
 }
-/* CUI radial gauges use actual sampled percentages, never invented peaks. */
+static void simple_tooltip(cui_ctx *ui, const Bar *b) {
+    const char *title = "", *detail = "", *hint = "", *glyph = CUI_ICON_ACTIVITY;
+    char line[256];
+    switch (b->tooltip_kind) {
+    case TIP_TEMP:
+        title = "CPU temperature"; glyph = CUI_ICON_ACTIVITY;
+        if (b->temperature >= 0) snprintf(line, sizeof line, "%d °C", b->temperature);
+        else strcpy(line, "Sensor unavailable");
+        detail = line; hint = "CPU temperature sensor"; break;
+    case TIP_SOUND:
+        title = "Sound"; glyph = b->snapshot.muted ? CUI_ICON_VOLUME_X : CUI_ICON_VOLUME_2;
+        if (b->snapshot.audio_available) snprintf(line, sizeof line, "%d%%  ·  %s", b->snapshot.volume, b->snapshot.muted ? "Muted" : "Default output");
+        else strcpy(line, "Audio service unavailable");
+        detail = line; hint = "Click to open sound controls"; break;
+    case TIP_NETWORK:
+        title = "Network"; glyph = b->snapshot.wifi_device[0] ? CUI_ICON_WIFI : CUI_ICON_GLOBE;
+        detail = b->network_available ? network_label(b) : "Network service unavailable";
+        hint = "Click to manage connections"; break;
+    case TIP_BT: {
+        int i, count = 0;
+        title = "Bluetooth"; glyph = CUI_ICON_LINK;
+        for (i = 0; i < b->snapshot.devices_count; i++) if (b->snapshot.devices[i].connected) count++;
+        if (!b->snapshot.bluetooth_available) strcpy(line, "Controller unavailable");
+        else if (!b->snapshot.bluetooth_enabled) strcpy(line, "Off");
+        else if (!b->snapshot.connected_known) strcpy(line, "On · device status unavailable");
+        else snprintf(line, sizeof line, "On  ·  %d connected", count);
+        detail = line; hint = "Click: devices  ·  right-click: power"; break;
+    }
+    case TIP_LANGUAGE:
+        title = "Keyboard layout"; glyph = CUI_ICON_KEYBOARD; detail = b->language;
+        hint = "Click to cycle layouts"; break;
+    case TIP_DASHBOARD:
+        title = "Control center"; glyph = CUI_ICON_LAYOUT_DASHBOARD; detail = "Your desktop controls";
+        hint = "Click to open · right-click notifications"; break;
+    case TIP_ISLAND:
+        title = "Music & notifications"; glyph = CUI_ICON_MUSIC;
+        if (b->island.player_available) detail = b->island.title[0] ? b->island.title : "Music playing";
+        else detail = b->island.notifications_available ? "No player active" : "Player and Dunst unavailable";
+        if (b->island.notifications_available) {
+            snprintf(line, sizeof line, "%d active  ·  %d in history", b->island.active_count, b->island.history_count);
+            hint = line;
+        } else hint = "Click to open";
+        break;
+    case TIP_LOCK:
+        title = "Lock screen"; glyph = CUI_ICON_LOCK; detail = "Secure your session";
+        hint = "Click to lock"; break;
+    default: break;
+    }
+    cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 11) {
+        hover_icon(ui, glyph);
+        cui_column(ui, .width = CUI_GROW(1), .gap = 3) {
+            cui_text(ui, title, .font = CUI_FONT_MEDIUM, .size = 14, .nowrap = true, .color = CUI_RGB(0xe9eff6));
+            cui_text(ui, detail, .width = CUI_FILL, .size = 12, .nowrap = true, .color = CUI_RGB(0xaebdcc));
+        }
+    }
+    cui_text(ui, hint, .width = CUI_FILL, .size = 11, .nowrap = true, .color = CUI_RGB(0x82909d));
+}
+/* Limit core rows to the available height as well as width. */
+static int hover_cpu_cols(int width) {
+    int cols = (width - 32) / 88;
+    return cols < 1 ? 1 : cols;
+}
+static int hover_cpu_limit(const Bar *b) {
+    int cols = hover_cpu_cols(b->tooltip_width), rows = (b->tooltip_height - 136) / 24;
+    if (rows < 0) rows = 0;
+    if (rows > 8) rows = 8;
+    if (b->core_seen > rows * cols && rows > 0)
+        rows = (b->tooltip_height - 156) / 24;
+    if (rows < 0) rows = 0;
+    return b->core_count < rows * cols ? b->core_count : rows * cols;
+}
+/* CUI radial gauges show sampled percentages, never invented levels. */
 static void metrics_tooltip(cui_ctx *ui, const Bar *b) {
     int value = b->tooltip_kind == TIP_CPU ? b->cpu : b->tooltip_kind == TIP_MEMORY ? b->memory : b->battery;
     const char *title = b->tooltip_kind == TIP_CPU ? "CPU activity" : b->tooltip_kind == TIP_MEMORY ? "Memory" : "Battery";
-    cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .pad = 12, .gap = 6,
-               .bg = CUI_RGB(0x121417)) {
-        cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 10) {
-            if (value >= 0) cui_radial_gauge(ui, "usage", (float)value, 0, 100, .size = 82,
-                                             .unit = "%", .no_needle = true, .ticks = -1);
-            cui_column(ui, .width = CUI_GROW(1), .gap = 4) {
-                cui_text(ui, title, .font = CUI_FONT_MEDIUM, .size = 14);
-                if (value < 0) cui_secondary(ui, "Data unavailable");
-                else if (b->tooltip_kind == TIP_CPU) cui_textf(ui, "%d logical CPUs", b->core_seen);
-                else if (b->tooltip_kind == TIP_MEMORY && b->memory_total_kb)
-                    cui_textf(ui, "%.2f / %.2f GiB", b->memory_used_kb / 1048576.0, b->memory_total_kb / 1048576.0);
-                else if (b->tooltip_kind == TIP_BATTERY)
-                    cui_secondary(ui, b->battery_status[0] ? b->battery_status : "Charge status unavailable");
+    cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 14) {
+        if (value >= 0) cui_radial_gauge(ui, "usage", (float)value, 0, 100, .size = 82,
+                                         .unit = "%", .no_needle = true, .ticks = -1);
+        else hover_icon(ui, b->tooltip_kind == TIP_CPU ? CUI_ICON_CPU : CUI_ICON_DATABASE);
+        cui_column(ui, .width = CUI_GROW(1), .gap = 4) {
+            cui_text(ui, title, .font = CUI_FONT_MEDIUM, .size = 15, .color = CUI_RGB(0xe9eff6));
+            if (value < 0) cui_secondary(ui, "Data unavailable");
+            else if (b->tooltip_kind == TIP_CPU) cui_textf(ui, "%d logical CPUs", b->core_seen);
+            else if (b->tooltip_kind == TIP_MEMORY && b->memory_total_kb)
+                cui_textf(ui, "%.2f / %.2f GiB", b->memory_used_kb / 1048576.0, b->memory_total_kb / 1048576.0);
+            else if (b->tooltip_kind == TIP_BATTERY)
+                cui_secondary(ui, b->battery_status[0] ? b->battery_status : "Charge status unavailable");
+        }
+    }
+    if (b->tooltip_kind == TIP_CPU) {
+        int cols = hover_cpu_cols(b->tooltip_width), limit = hover_cpu_limit(b), row, col;
+        float cell = (float)(b->tooltip_width - 32 - (cols - 1) * 3) / cols;
+        if (cell < 1) cell = 1;
+        if (limit) cui_text(ui, "PER-CORE USAGE", .size = 10, .color = CUI_RGB(0x82909d));
+        for (row = 0; row * cols < limit; row++) cui_row(ui, .width = CUI_FILL, .gap = 3) {
+            for (col = 0; col < cols && row * cols + col < limit; col++) {
+                int i = row * cols + col; char text[32];
+                if (b->core_load[i] >= 0) snprintf(text, sizeof text, "CPU%d  %d%%", b->core_id[i], b->core_load[i]);
+                else snprintf(text, sizeof text, "CPU%d  --", b->core_id[i]);
+                cui_text(ui, text, .width = CUI_PX(cell), .size = 11, .nowrap = true, .color = CUI_RGB(0xaebdcc));
             }
         }
-        if (b->tooltip_kind == TIP_CPU) {
-            int cols = (b->tooltip_width - 24) / 85, limit, row, col;
-            if (cols < 1) cols = 1;
-            limit = cols * 8; if (limit > b->core_count) limit = b->core_count;
-            for (row = 0; row * cols < limit; row++) cui_row(ui, .width = CUI_FILL, .gap = 3) {
-                for (col = 0; col < cols && row * cols + col < limit; col++) {
-                    int i = row * cols + col; char text[32];
-                    if (b->core_load[i] >= 0) snprintf(text, sizeof text, "CPU%d %d%%", b->core_id[i], b->core_load[i]);
-                    else snprintf(text, sizeof text, "CPU%d --", b->core_id[i]);
-                    cui_text(ui, text, .width = CUI_GROW(1), .size = 10, .nowrap = true);
-                }
-            }
-            if (b->core_seen > limit) cui_textf(ui, "%d of %d logical CPUs shown", limit, b->core_seen);
-            if (!b->core_count) cui_secondary(ui, "Per-CPU data unavailable");
-        }
+        if (b->core_seen > limit) cui_textf(ui, "%d of %d logical CPUs shown", limit, b->core_seen);
+        if (!b->core_count) cui_secondary(ui, "Per-CPU data unavailable");
+    } else if (b->tooltip_kind == TIP_MEMORY) {
+        cui_text(ui, "Used excludes reclaimable cache", .width = CUI_FILL, .size = 11, .nowrap = true, .color = CUI_RGB(0x82909d));
+    }
+}
+static void clock_tooltip(cui_ctx *ui, Bar *b) {
+    time_t now = time(NULL); struct tm tm; char clock[16], date[80];
+    localtime_r(&now, &tm); strftime(clock, sizeof clock, "%H:%M", &tm);
+    strftime(date, sizeof date, "%A, %d %B %Y", &tm);
+    cui_dot_display(ui, clock, .pitch = 3, .color = CUI_RGB(0x91b9d5));
+    cui_text(ui, date, .font = CUI_FONT_MEDIUM, .size = 12, .color = CUI_RGB(0xaebdcc));
+    (void)cui_calendar(ui, "hover-calendar", NULL);
+    cui_text(ui, "Click the clock to open the calendar", .size = 11, .color = CUI_RGB(0x82909d));
+    (void)b;
+}
+static void tooltip_content(cui_ctx *ui, Bar *b) {
+    cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .pad = 16, .gap = 9, .bg = CUI_RGB(0x12171b)) {
+        if (b->tooltip_kind == TIP_CPU || b->tooltip_kind == TIP_MEMORY || b->tooltip_kind == TIP_BATTERY)
+            metrics_tooltip(ui, b);
+        else if (b->tooltip_kind == TIP_CLOCK) clock_tooltip(ui, b);
+        else simple_tooltip(ui, b);
     }
 }
 static int draw_tooltip(Bar *b) {
-    XImage *image; Bar *ptr = b;
+    XImage *image;
     if (!b->tooltip || !b->tooltip_ui) return 1;
     image = XCreateImage(b->dpy, DefaultVisual(b->dpy, b->screen), DefaultDepth(b->dpy, b->screen), ZPixmap, 0, NULL,
                          b->tooltip_width, b->tooltip_height, 32, 0);
@@ -1295,14 +1328,7 @@ static int draw_tooltip(Bar *b) {
     if (!image->data) { XDestroyImage(image); return 0; }
     cui_set_viewport(b->tooltip_ui, b->tooltip_width, b->tooltip_height, 1);
     cui_begin_frame(b->tooltip_ui, .016f);
-    if (b->tooltip_kind == TIP_CPU || b->tooltip_kind == TIP_MEMORY || b->tooltip_kind == TIP_BATTERY)
-        metrics_tooltip(b->tooltip_ui, b);
-    else if (b->tooltip_kind == TIP_CLOCK) {
-        cui_column(b->tooltip_ui, .width = CUI_FILL, .height = CUI_FILL, .pad = 10, .gap = 8, .bg = CUI_RGB(0x121417)) {
-            calendar_page(b->tooltip_ui, b);
-            cui_secondary(b->tooltip_ui, "Click the clock to navigate the calendar.");
-        }
-    } else cui_canvas(b->tooltip_ui, "tooltip", CUI_FILL, CUI_FILL, paint_tooltip, &ptr, sizeof ptr);
+    tooltip_content(b->tooltip_ui, b);
     cui_end_frame(b->tooltip_ui);
     cui_sw_render(b->renderer, cui_get_draw_data(b->tooltip_ui), image->data, b->tooltip_width, b->tooltip_height, image->bytes_per_line, CUI_SW_BGRA);
     XPutImage(b->dpy, b->tooltip, b->gc, image, 0, 0, 0, 0, b->tooltip_width, b->tooltip_height);
@@ -1314,14 +1340,14 @@ static void hover_panel(Bar *b, int index, int x) {
     if (kind == b->tooltip_kind && index == b->tooltip_panel) { use_panel(b, 0); return; }
     close_tooltip(b);
     if (kind == TIP_NONE || p->width < 100) { use_panel(b, 0); return; }
-    width = p->width < 390 ? p->width : 390;
+    width = kind == TIP_CPU || kind == TIP_CLOCK ? 340 : kind == TIP_ISLAND ? 320 : 280;
+    if (width > p->width) width = p->width;
     if (kind == TIP_CPU) {
-        int cols = (width - 24) / 85, limit, rows;
-        if (cols < 1) cols = 1;
+        int cols = hover_cpu_cols(width), limit, rows;
         limit = cols * 8; if (limit > b->core_count) limit = b->core_count;
         rows = (limit + cols - 1) / cols;
-        height = 115 + rows * 17 + (b->core_seen > limit ? 20 : 0);
-    } else height = kind == TIP_CLOCK ? 410 : kind == TIP_MEMORY || kind == TIP_BATTERY ? 115 : 64;
+        height = 136 + rows * 24 + (b->core_seen > limit ? 20 : 0);
+    } else height = kind == TIP_CLOCK ? 410 : kind == TIP_MEMORY ? 145 : kind == TIP_BATTERY ? 120 : 104;
     if (height > p->height - HEIGHT - 12) height = p->height - HEIGHT - 12;
     if (height < 40) { use_panel(b, 0); return; }
     xpos = x - width / 2; if (xpos < 0) xpos = 0; if (xpos > p->width - width) xpos = p->width - width;
@@ -1329,6 +1355,7 @@ static void hover_panel(Bar *b, int index, int x) {
     b->tooltip = XCreateWindow(b->dpy, b->root, p->x + xpos, p->y + HEIGHT + 6, width, height, 0,
                                 DefaultDepth(b->dpy, b->screen), InputOutput, DefaultVisual(b->dpy, b->screen), CWOverrideRedirect | CWBackPixel | CWEventMask, &a);
     if (!b->tooltip) { use_panel(b, 0); return; }
+    shape_window(b, b->tooltip, width, height, 14);
     b->tooltip_kind = kind; b->tooltip_panel = index; b->tooltip_width = width; b->tooltip_height = height;
     iface = cui_sw_iface(b->renderer); b->tooltip_ui = cui_create(&(cui_ctx_desc){.renderer = iface, .theme = CUI_THEME_DARK});
     if (!b->tooltip_ui) { close_tooltip(b); use_panel(b, 0); return; }
