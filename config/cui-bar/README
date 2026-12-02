@@ -93,8 +93,15 @@ when focus moves to another window.
 Click the grid button to open the dashboard, or click the keyboard layout to
 cycle through the XKB layouts actually configured in the session. Click a
 workspace to view it on that monitor. Click volume, network or
-Bluetooth to open the bar's integrated CUI control popup on that monitor. Click
-the clock to open its calendar, with previous, next and today controls.
+Bluetooth to open the bar's integrated CUI control popup on that monitor. Hover
+the clock for a calendar preview; click it to open the interactive CUI month
+calendar with previous, next and today controls. No calendar-event source is
+connected yet.
+CPU, memory and battery hovers use CUI radial gauges, with battery charge
+status when the kernel reports it. The island panel uses the CUI now-playing
+card and retains a keyboard-accessible seek slider, shuffle and repeat controls.
+The Sound page uses a CUI knob; it does not present volume as a live audio
+level meter. During Wi-Fi or Bluetooth scans an orbit indicates work in progress.
 The popup has an Overview with a volume control, CUI Wi-Fi and Bluetooth
 control tiles, and a display shortcut. The Wi-Fi and Bluetooth pages use the
 same tiles for radio power, with compact network and device rows that show

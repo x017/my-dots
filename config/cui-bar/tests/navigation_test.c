@@ -24,7 +24,9 @@ int main(void) {
     click(ui, &st, 72, 142); assert(st.page == 0);
     click(ui, &st, 72, 250); assert(st.page == 3);
     click(ui, &st, 72, 106); assert(st.page == 4);
-    click(ui, &st, 444, 443); assert(st.page == 1);
+    { cui_rect r = cui_get_rect(ui, cui_make_id(ui, "Bluetooth settings"));
+      assert(r.w > 0 && r.h > 0 && r.y + r.h <= 650);
+      click(ui, &st, (int)(r.x + r.w / 2), (int)(r.y + r.h / 2)); assert(st.page == 1); }
     cui_set_viewport(ui, 360, 650, 1); st.page = 4; frame(ui, &st);
     click(ui, &st, 112, 73); assert(st.page == 0);
     click(ui, &st, 312, 73); assert(st.page == 3);

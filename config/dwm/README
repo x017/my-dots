@@ -245,7 +245,8 @@ launched from a separate dashboard executable:
   tiles for Wi-Fi and Bluetooth power and separate buttons for settings.
   Network and device rows show connection status and a Connect/Disconnect
   button beside Details. Expand Details for Wi-Fi passwords or Bluetooth pairing;
-  hover the details control to see a truncated name.
+  hover the details control to see a truncated name. Scans show a CUI orbit;
+  the Sound page uses a CUI knob for the default output volume.
   Narrow windows use compact icon navigation.
 
 Both use nmcli (NetworkManager), bluetoothctl (BlueZ), and pactl (PulseAudio
@@ -266,7 +267,7 @@ config/dwm, fetch and build the pinned CUI revision, then build dwm:
     cmake -S dashboard -B dashboard/build
     cmake --build dashboard/build --target cui
     cmake --build dashboard/build --target dwm-launcher
-    cmake --build dashboard/build --target dashboard-radio-tile-test dashboard-home-test dashboard-device-list-test
+    cmake --build dashboard/build --target dashboard-radio-tile-test dashboard-home-test dashboard-device-list-test dashboard-components-test
     ctest --test-dir dashboard/build --output-on-failure
     make clean
     make CUI=1

@@ -4,6 +4,7 @@ typedef struct {
     char display_output[128], display_target[128];
     float volume;
     int page, initialized_volume, volume_pending, display_layout, display_scale;
+    bool wifi_scanning, bluetooth_scanning;
 } UIState;
 
 #include "theme.h"
@@ -150,7 +151,11 @@ static void wifi_page(cui_ctx *ui, UIState *state, const Snapshot *s, bool busy)
                              enabled, busy || !s->wifi_available, true, ACT_WIFI_ON, ACT_WIFI_OFF);
         cui_row(ui, .gap = 8, .wrap = true) {
             if (cui_button(ui, "Scan", .icon = CUI_ICON_REFRESH_CW, .size = CUI_SIZE_SM, .disabled = busy || !s->wifi_available || !s->wifi_enabled))
-                request_action(ACT_WIFI_SCAN, NULL, NULL, 0);
+                state->wifi_scanning = request_action(ACT_WIFI_SCAN, NULL, NULL, 0);
+            if (busy && state->wifi_scanning) {
+                cui_loader(ui, .style = CUI_LOADER_ORBIT, .size = 22, .color = CUI_COLOR_INFO);
+                cui_secondary(ui, "Scanning networks...");
+            }
             if (cui_button(ui, "Disconnect", .size = CUI_SIZE_SM, .disabled = busy || !s->wifi_available || !s->wifi_enabled || !s->wifi_device[0]))
                 request_action(ACT_WIFI_DISCONNECT, s->wifi_device, NULL, 0);
             if (cui_button(ui, "Advanced", .size = CUI_SIZE_SM, .variant = CUI_BUTTON_GHOST)) open_settings("nm-connection-editor");
@@ -215,7 +220,11 @@ static void bluetooth_page(cui_ctx *ui, UIState *state, const Snapshot *s, bool 
                              enabled, busy || !s->bluetooth_available, true, ACT_BT_ON, ACT_BT_OFF);
         cui_row(ui, .gap = 8, .wrap = true) {
             if (cui_button(ui, "Scan for devices", .icon = CUI_ICON_REFRESH_CW, .size = CUI_SIZE_SM, .disabled = busy || !s->bluetooth_available || !enabled))
-                request_action(ACT_BT_SCAN, NULL, NULL, 0);
+                state->bluetooth_scanning = request_action(ACT_BT_SCAN, NULL, NULL, 0);
+            if (busy && state->bluetooth_scanning) {
+                cui_loader(ui, .style = CUI_LOADER_ORBIT, .size = 22, .color = CUI_COLOR_INFO);
+                cui_secondary(ui, "Scanning devices...");
+            }
             if (cui_button(ui, "Advanced", .size = CUI_SIZE_SM, .variant = CUI_BUTTON_GHOST)) open_settings("blueman-manager");
         }
     }
@@ -269,7 +278,16 @@ static void audio_page(cui_ctx *ui, UIState *state, const Snapshot *s, bool busy
     cui_card(ui, .width = CUI_FILL, .pad = 18, .gap = 14) {
         cui_text(ui, "Output volume", .font = CUI_FONT_MEDIUM, .size = 16);
         cui_secondary(ui, s->audio_available ? (s->muted ? "Default output is muted" : "Default output is active") : "PulseAudio-compatible server / pactl unavailable");
-        volume_control(ui, state, s, busy);
+        if ((!busy && !state->volume_pending && !cui_mouse_down(ui, CUI_MOUSE_LEFT)) || !state->initialized_volume) {
+            state->volume = (float)s->volume;
+            if (state->volume < 0) state->volume = 0;
+            if (state->volume > 100) state->volume = 100;
+            state->initialized_volume = 1;
+        }
+        if (cui_knob(ui, "Output volume", &state->volume, 0, 100, .size = 72, .step = 1,
+                     .unit = "%", .reset = 50, .disabled = !s->audio_available))
+            state->volume_pending = 1;
+        volume_flush(ui, state, busy);
         cui_separator(ui);
         cui_row(ui, .gap = 8, .wrap = true) {
             if (cui_button(ui, s->muted ? "Unmute" : "Mute", .icon = s->muted ? CUI_ICON_VOLUME_X : CUI_ICON_VOLUME_2, .disabled = busy || !s->audio_available))
@@ -294,6 +312,7 @@ static bool dashboard_shell(cui_ctx *ui, UIState *state, const Snapshot *s, cons
             if (cui_button(ui, "Close", .size = CUI_SIZE_SM, .variant = CUI_BUTTON_GHOST)) close = true;
         }
         volume_flush(ui, state, busy);
+        if (!busy) state->wifi_scanning = state->bluetooth_scanning = false;
         if (compact) dashboard_nav(ui, state, true);
         cui_row(ui, .width = CUI_FILL, .height = CUI_FILL, .gap = 12) {
             if (!compact) {

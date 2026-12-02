@@ -71,17 +71,20 @@ typedef struct {
     unsigned long long cpu_total, cpu_idle, core_total[MAX_CPU_THREADS], core_idle[MAX_CPU_THREADS];
     int core_load[MAX_CPU_THREADS], core_id[MAX_CPU_THREADS], core_count, core_seen;
     unsigned long memory_total_kb, memory_used_kb;
-    char clock[32], language[12];
+    char clock[32], language[12], battery_status[24];
     TrayIcon icons[MAX_ICONS];
     int count, tray_width;
     cui_sw_renderer *renderer;
     cui_ctx *ui;
     Window popup, popup_previous_focus; int popup_previous_revert;
-    int popup_width, popup_height, popup_page, popup_dirty, calendar_offset, popup_calendar, popup_notifications, popup_monitor;
+    int popup_width, popup_height, popup_page, popup_dirty, popup_calendar, popup_notifications, popup_monitor;
+    cui_date calendar_month, calendar_selected;
     int island_fd, island_initialized, island_live; double island_notice_until; IslandFrame island;
     cui_ctx *popup_ui;
     cui_texture album_texture; char album_url[1024]; int album_fd; unsigned int album_serial;
     float music_seek; int music_seek_pending; char seek_player[128], seek_track[256], seek_title[192], seek_artist[160];
+    int card_mouse_down, card_seek_valid;
+    char card_player[128], card_track[256], card_title[192], card_artist[160];
     int live_fd, live_seen, live_active_seen, live_generation, live_texture_generation;
     double live_until, live_started; LiveNotice live_notice; cui_texture live_texture;
     struct { char path[512]; cui_texture texture; } notice_images[ISLAND_NOTICES];
@@ -547,9 +550,21 @@ static void read_stats(Bar *b) {
             b->memory_total_kb = mem_total; b->memory_used_kb = mem_total - mem_available;
         }
     }
-    b->temperature = cpu_temperature(); b->battery = -1;
-    if (!glob("/sys/class/power_supply/BAT*/capacity", 0, NULL, &paths) && paths.gl_pathc)
+    b->temperature = cpu_temperature(); b->battery = -1; b->battery_status[0] = 0;
+    if (!glob("/sys/class/power_supply/BAT*/capacity", 0, NULL, &paths) && paths.gl_pathc) {
+        char status_path[PATH_MAX], *slash;
         b->battery = read_int(paths.gl_pathv[0]);
+        snprintf(status_path, sizeof status_path, "%s", paths.gl_pathv[0]);
+        slash = strrchr(status_path, '/');
+        if (slash && (size_t)(slash - status_path) + sizeof "/status" <= sizeof status_path) {
+            strcpy(slash, "/status"); f = fopen(status_path, "r");
+            if (f) {
+                if (fgets(b->battery_status, sizeof b->battery_status, f))
+                    b->battery_status[strcspn(b->battery_status, "\r\n")] = 0;
+                fclose(f);
+            }
+        }
+    }
     globfree(&paths);
     {
         XkbStateRec state; Atom actual; int format; unsigned long n, left; unsigned char *data = NULL;
@@ -652,50 +667,19 @@ static void open_popup(Bar *b, int page) {
     cui_font_set_role(b->popup_ui, CUI_FONT_MEDIUM, CUI_FONT_MONO);
     cui_persian_fallback(b->popup_ui);
     b->popup_width = width; b->popup_height = height; b->popup_monitor = p->id;
+    b->card_mouse_down = b->card_seek_valid = 0;
     memset(&popup_state, 0, sizeof popup_state); popup_state.page = page == 5 ? 4 : page;
-    popup_bar = b; b->popup_dirty = 1; b->calendar_offset = 0; b->popup_calendar = page == 4; b->popup_notifications = page == 6;
+    popup_bar = b; b->popup_dirty = 1; b->calendar_month = b->calendar_selected = (cui_date){0}; b->popup_calendar = page == 4; b->popup_notifications = page == 6;
     XMapRaised(b->dpy, b->popup); XSync(b->dpy, False);
     focus_popup(b);
     cui_input_focus(b->popup_ui, true);
 }
 static void calendar_page(cui_ctx *ui, Bar *b) {
-    static const char *weekdays[] = {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"};
-    time_t now = time(NULL); struct tm today, month, next; char title[80], number[8];
-    int start, days, row, col, cell = (b->popup_width - 64) / 7;
-    localtime_r(&now, &today); month = today; month.tm_mday = 1;
-    month.tm_mon += b->calendar_offset; month.tm_hour = 12; month.tm_isdst = -1; mktime(&month);
-    next = month; next.tm_mon++; next.tm_mday = 0; next.tm_isdst = -1; mktime(&next);
-    days = next.tm_mday; start = (month.tm_wday + 6) % 7;
-    if (cell < 18) cell = 18;
-    strftime(title, sizeof title, "%B %Y", &month);
-    cui_card(ui, .width = CUI_FILL, .pad = 12, .gap = 7) {
-        cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 6) {
-            if (cui_button(ui, "<", .size = CUI_SIZE_SM)) b->calendar_offset--;
-            cui_column(ui, .width = CUI_FILL) { cui_text(ui, title, .font = CUI_FONT_MEDIUM, .size = 16); }
-            if (cui_button(ui, "Today", .size = CUI_SIZE_SM)) b->calendar_offset = 0;
-            if (cui_button(ui, ">", .size = CUI_SIZE_SM)) b->calendar_offset++;
-        }
-        cui_row(ui, .gap = 0) {
-            for (col = 0; col < 7; col++) cui_column(ui, .width = CUI_PX(cell)) {
-                cui_text(ui, weekdays[col], .size = 11, .color = CUI_COLOR_TEXT_SECONDARY);
-            }
-        }
-        for (row = 0; row < 6 && row * 7 < start + days; row++) {
-            cui_row(ui, .gap = 0) {
-                for (col = 0; col < 7; col++) {
-                    int day = row * 7 + col - start + 1;
-                    cui_column(ui, .width = CUI_PX(cell), .height = CUI_PX(22)) {
-                        if (day >= 1 && day <= days) {
-                            snprintf(number, sizeof number, "%d", day);
-                            if (day == today.tm_mday && month.tm_mon == today.tm_mon && month.tm_year == today.tm_year)
-                                cui_text(ui, number, .font = CUI_FONT_MEDIUM, .color = CUI_COLOR_ACCENT);
-                            else cui_text(ui, number);
-                        }
-                    }
-                }
-            }
-        }
-    }
+    /* The widget owns navigation; the displayed month and selected day are
+     * stored per popup rather than shared across bar instances. */
+    cui_month_calendar(ui, "month", &b->calendar_month, NULL, 0,
+                       .selected = &b->calendar_selected);
+    cui_text(ui, "Calendar events are not connected.", .size = 10, .color = CUI_COLOR_TEXT_SECONDARY);
 }
 /* Dunst history can expose a file path, but not raw image-data. Cache each
  * decoded image for the lifetime of the popup rather than loading every frame. */
@@ -782,6 +766,44 @@ static void music_progress(cui_ctx *ui, Bar *b) {
         }
     } else { b->music_seek_pending = 0; cui_secondary(ui, "Track position unavailable"); }
 }
+/* Keep the accessible slider below the card: CUI's card scrubber is
+ * pointer-only. Bind a drag to the track present when it started so a track
+ * change while dragging cannot seek the next track. */
+static void music_card(cui_ctx *ui, Bar *b) {
+    const IslandFrame *f = &b->island;
+    bool down = cui_mouse_down(ui, CUI_MOUSE_LEFT);
+    cui_rect scrub = cui_get_rect(ui, cui_make_id(ui, "now-playing") ^ 0x5C8Bu);
+    cui_vec2 mouse = cui_mouse_pos(ui);
+    if (down && !b->card_mouse_down) {
+        b->card_seek_valid = b->island_fd >= 0 && f->position_available && f->duration > 0 && f->player[0] &&
+            scrub.w > 0 && mouse.x >= scrub.x && mouse.x < scrub.x + scrub.w &&
+            mouse.y >= scrub.y && mouse.y < scrub.y + scrub.h;
+        if (b->card_seek_valid) {
+            copystr(b->card_player, sizeof b->card_player, f->player);
+            copystr(b->card_track, sizeof b->card_track, f->track_id);
+            copystr(b->card_title, sizeof b->card_title, f->title);
+            copystr(b->card_artist, sizeof b->card_artist, f->artist);
+        }
+    }
+    cui_now_playing card = {.title = f->title, .artist = f->artist, .art = b->album_texture,
+                            .position = f->position_available ? (float)f->position : 0,
+                            .duration = f->position_available ? (float)f->duration : 0,
+                            .playing = f->playing};
+    int action = cui_now_playing(ui, "now-playing", &card, .width = CUI_FILL);
+    if (action & CUI_PLAYER_PREV) island_action(b, ISLAND_PREVIOUS);
+    if (action & CUI_PLAYER_TOGGLE) island_action(b, ISLAND_TOGGLE);
+    if (action & CUI_PLAYER_NEXT) island_action(b, ISLAND_NEXT);
+    if ((action & CUI_PLAYER_SEEK) && b->card_seek_valid && b->island_fd >= 0 &&
+        f->position_available && f->duration > 0 && !strcmp(b->card_player, f->player) &&
+        !strcmp(b->card_track, f->track_id) && !strcmp(b->card_title, f->title) && !strcmp(b->card_artist, f->artist)) {
+        IslandRequest req = {.action = ISLAND_SEEK, .id = (int)card.position};
+        copystr(req.player, sizeof req.player, b->card_player); copystr(req.track_id, sizeof req.track_id, b->card_track);
+        copystr(req.title, sizeof req.title, b->card_title); copystr(req.artist, sizeof req.artist, b->card_artist);
+        island_send(b, &req);
+    }
+    if (!down) b->card_seek_valid = 0;
+    b->card_mouse_down = down;
+}
 static int live_matches(const Bar *b, const IslandNotice *n) {
     return b->live_seen && !strcmp(b->live_notice.app, n->app) && !strcmp(b->live_notice.title, n->title) && !strcmp(b->live_notice.body, n->body);
 }
@@ -813,25 +835,16 @@ static void notifications_page(cui_ctx *ui, Bar *b) {
             }
             if (cui_button(ui, "Close", .size = CUI_SIZE_SM, .variant = CUI_BUTTON_GHOST)) b->popup_page = -1;
         }
-        if (b->island.player_available) cui_card(ui, .width = CUI_FILL, .pad = 14, .gap = 8) {
-            cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 10) {
-                if (b->album_texture) cui_image(ui, b->album_texture, .width = CUI_PX(48), .height = CUI_PX(48), .radius = 6);
-                else cui_avatar(ui, b->island.title, .size = 48);
-                cui_column(ui, .width = CUI_FILL, .gap = 3) {
-                    cui_text(ui, b->island.title, .font = CUI_FONT_MEDIUM, .size = 14);
-                    if (b->island.artist[0]) cui_secondary(ui, b->island.artist);
+        if (b->island.player_available) {
+            music_card(ui, b);
+            cui_card(ui, .width = CUI_FILL, .pad = 12, .gap = 8) {
+                cui_secondary(ui, "Seek (keyboard accessible)");
+                music_progress(ui, b);
+                cui_row(ui, .width = CUI_FILL, .justify = CUI_JUSTIFY_CENTER, .gap = 8) {
+                    if (cui_button(ui, b->island.shuffle ? "Shuffle on" : "Shuffle off", .size = CUI_SIZE_SM, .disabled = !b->island.player[0])) island_action(b, ISLAND_SHUFFLE);
+                    { char loop[48]; snprintf(loop, sizeof loop, "Repeat: %s", b->island.loop[0] ? b->island.loop : "--");
+                      if (cui_button(ui, loop, .size = CUI_SIZE_SM, .disabled = !b->island.player[0] || !b->island.loop[0])) island_action(b, ISLAND_LOOP); }
                 }
-            }
-            music_progress(ui, b);
-            cui_row(ui, .width = CUI_FILL, .justify = CUI_JUSTIFY_CENTER, .align = CUI_ALIGN_CENTER, .gap = 8) {
-                if (cui_icon_button(ui, CUI_ICON_SKIP_BACK, .tooltip = "Previous", .size = CUI_SIZE_SM)) island_action(b, ISLAND_PREVIOUS);
-                if (cui_icon_button(ui, b->island.playing ? CUI_ICON_PAUSE : CUI_ICON_PLAY, .tooltip = b->island.playing ? "Pause" : "Play", .size = CUI_SIZE_SM)) island_action(b, ISLAND_TOGGLE);
-                if (cui_icon_button(ui, CUI_ICON_SKIP_FORWARD, .tooltip = "Next", .size = CUI_SIZE_SM)) island_action(b, ISLAND_NEXT);
-            }
-            cui_row(ui, .width = CUI_FILL, .justify = CUI_JUSTIFY_CENTER, .gap = 8) {
-                if (cui_button(ui, b->island.shuffle ? "Shuffle on" : "Shuffle off", .size = CUI_SIZE_SM, .disabled = !b->island.player[0])) island_action(b, ISLAND_SHUFFLE);
-                { char loop[48]; snprintf(loop, sizeof loop, "Repeat: %s", b->island.loop[0] ? b->island.loop : "--");
-                  if (cui_button(ui, loop, .size = CUI_SIZE_SM, .disabled = !b->island.player[0] || !b->island.loop[0])) island_action(b, ISLAND_LOOP); }
             }
         }
         if (b->live_seen && b->live_until > island_now()) {
@@ -1234,6 +1247,42 @@ static void paint_tooltip(cui_ctx *ui, cui_rect r, void *user) {
         cui_pop_clip(ui);
     }
 }
+/* CUI radial gauges use actual sampled percentages, never invented peaks. */
+static void metrics_tooltip(cui_ctx *ui, const Bar *b) {
+    int value = b->tooltip_kind == TIP_CPU ? b->cpu : b->tooltip_kind == TIP_MEMORY ? b->memory : b->battery;
+    const char *title = b->tooltip_kind == TIP_CPU ? "CPU activity" : b->tooltip_kind == TIP_MEMORY ? "Memory" : "Battery";
+    cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .pad = 12, .gap = 6,
+               .bg = CUI_RGB(0x121417)) {
+        cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 10) {
+            if (value >= 0) cui_radial_gauge(ui, "usage", (float)value, 0, 100, .size = 82,
+                                             .unit = "%", .no_needle = true, .ticks = -1);
+            cui_column(ui, .width = CUI_GROW(1), .gap = 4) {
+                cui_text(ui, title, .font = CUI_FONT_MEDIUM, .size = 14);
+                if (value < 0) cui_secondary(ui, "Data unavailable");
+                else if (b->tooltip_kind == TIP_CPU) cui_textf(ui, "%d logical CPUs", b->core_seen);
+                else if (b->tooltip_kind == TIP_MEMORY && b->memory_total_kb)
+                    cui_textf(ui, "%.2f / %.2f GiB", b->memory_used_kb / 1048576.0, b->memory_total_kb / 1048576.0);
+                else if (b->tooltip_kind == TIP_BATTERY)
+                    cui_secondary(ui, b->battery_status[0] ? b->battery_status : "Charge status unavailable");
+            }
+        }
+        if (b->tooltip_kind == TIP_CPU) {
+            int cols = (b->tooltip_width - 24) / 85, limit, row, col;
+            if (cols < 1) cols = 1;
+            limit = cols * 8; if (limit > b->core_count) limit = b->core_count;
+            for (row = 0; row * cols < limit; row++) cui_row(ui, .width = CUI_FILL, .gap = 3) {
+                for (col = 0; col < cols && row * cols + col < limit; col++) {
+                    int i = row * cols + col; char text[32];
+                    if (b->core_load[i] >= 0) snprintf(text, sizeof text, "CPU%d %d%%", b->core_id[i], b->core_load[i]);
+                    else snprintf(text, sizeof text, "CPU%d --", b->core_id[i]);
+                    cui_text(ui, text, .width = CUI_GROW(1), .size = 10, .nowrap = true);
+                }
+            }
+            if (b->core_seen > limit) cui_textf(ui, "%d of %d logical CPUs shown", limit, b->core_seen);
+            if (!b->core_count) cui_secondary(ui, "Per-CPU data unavailable");
+        }
+    }
+}
 static int draw_tooltip(Bar *b) {
     XImage *image; Bar *ptr = b;
     if (!b->tooltip || !b->tooltip_ui) return 1;
@@ -1246,7 +1295,14 @@ static int draw_tooltip(Bar *b) {
     if (!image->data) { XDestroyImage(image); return 0; }
     cui_set_viewport(b->tooltip_ui, b->tooltip_width, b->tooltip_height, 1);
     cui_begin_frame(b->tooltip_ui, .016f);
-    cui_canvas(b->tooltip_ui, "tooltip", CUI_FILL, CUI_FILL, paint_tooltip, &ptr, sizeof ptr);
+    if (b->tooltip_kind == TIP_CPU || b->tooltip_kind == TIP_MEMORY || b->tooltip_kind == TIP_BATTERY)
+        metrics_tooltip(b->tooltip_ui, b);
+    else if (b->tooltip_kind == TIP_CLOCK) {
+        cui_column(b->tooltip_ui, .width = CUI_FILL, .height = CUI_FILL, .pad = 10, .gap = 8, .bg = CUI_RGB(0x121417)) {
+            calendar_page(b->tooltip_ui, b);
+            cui_secondary(b->tooltip_ui, "Click the clock to navigate the calendar.");
+        }
+    } else cui_canvas(b->tooltip_ui, "tooltip", CUI_FILL, CUI_FILL, paint_tooltip, &ptr, sizeof ptr);
     cui_end_frame(b->tooltip_ui);
     cui_sw_render(b->renderer, cui_get_draw_data(b->tooltip_ui), image->data, b->tooltip_width, b->tooltip_height, image->bytes_per_line, CUI_SW_BGRA);
     XPutImage(b->dpy, b->tooltip, b->gc, image, 0, 0, 0, 0, b->tooltip_width, b->tooltip_height);
@@ -1264,8 +1320,8 @@ static void hover_panel(Bar *b, int index, int x) {
         if (cols < 1) cols = 1;
         limit = cols * 8; if (limit > b->core_count) limit = b->core_count;
         rows = (limit + cols - 1) / cols;
-        height = 70 + rows * 17 + (b->core_seen > limit ? 15 : 0);
-    } else height = kind == TIP_MEMORY ? 78 : 64;
+        height = 115 + rows * 17 + (b->core_seen > limit ? 20 : 0);
+    } else height = kind == TIP_CLOCK ? 410 : kind == TIP_MEMORY || kind == TIP_BATTERY ? 115 : 64;
     if (height > p->height - HEIGHT - 12) height = p->height - HEIGHT - 12;
     if (height < 40) { use_panel(b, 0); return; }
     xpos = x - width / 2; if (xpos < 0) xpos = 0; if (xpos > p->width - width) xpos = p->width - width;
@@ -1276,7 +1332,9 @@ static void hover_panel(Bar *b, int index, int x) {
     b->tooltip_kind = kind; b->tooltip_panel = index; b->tooltip_width = width; b->tooltip_height = height;
     iface = cui_sw_iface(b->renderer); b->tooltip_ui = cui_create(&(cui_ctx_desc){.renderer = iface, .theme = CUI_THEME_DARK});
     if (!b->tooltip_ui) { close_tooltip(b); use_panel(b, 0); return; }
+    style(b->tooltip_ui); cui_set_reduced_motion(b->tooltip_ui, true);
     cui_persian_fallback(b->tooltip_ui);
+    if (kind == TIP_CLOCK) b->calendar_month = b->calendar_selected = (cui_date){0};
     XMapRaised(b->dpy, b->tooltip); if (!draw_tooltip(b)) close_tooltip(b);
     use_panel(b, 0);
 }
@@ -1410,7 +1468,9 @@ int main(void) {
         if (b.album_fd >= 0) { FD_SET(b.album_fd, &fds); if (b.album_fd > maxfd) maxfd = b.album_fd; }
         timeout.tv_sec = next_stats > now ? next_stats - now : 0; timeout.tv_usec = 0;
         if ((b.island.playing || b.island_notice_until > island_now()) && timeout.tv_sec > 0) { timeout.tv_sec = 0; timeout.tv_usec = 33333; }
-        else if (b.popup && timeout.tv_sec > 0) { timeout.tv_sec = 0; timeout.tv_usec = 250000; }
+        else if (b.popup && b.worker_busy && (popup_state.wifi_scanning || popup_state.bluetooth_scanning) && timeout.tv_sec > 0) {
+            timeout.tv_sec = 0; timeout.tv_usec = 50000;
+        } else if (b.popup && timeout.tv_sec > 0) { timeout.tv_sec = 0; timeout.tv_usec = 250000; }
         ready = XPending(b.dpy) ? 0 : select(maxfd + 1, &fds, NULL, NULL, &timeout);
         if (ready == 0 && b.popup) b.popup_dirty = 1;
         if (ready == 0 && (b.island.playing || b.island_notice_until > island_now())) dirty = 1;
