@@ -2,55 +2,107 @@
  * rest of the desktop clickable; it never takes keyboard focus. */
 #ifndef CUI_BAR_DESKTOP_DOCK_H
 #define CUI_BAR_DESKTOP_DOCK_H
+#include "window_icon.h"
 #define DESKTOP_DOCK_HEIGHT 144
 #define DESKTOP_DOCK_GAP 8
+typedef struct { Window win; cui_texture texture; int width, height; } DesktopIcon;
 struct DesktopDock {
     Window win; cui_ctx *ui; DockData data;
     cui_rect hit[11]; cui_id hit_id[11]; int hit_count, mouse_x, mouse_y, mouse_inside;
+    DesktopIcon icons[DWM_DOCK_MAX_WINDOWS]; int icon_count;
     int x, y, width, mapped, dirty, page, pressed, press_page, monitor;
     unsigned long generation, press_generation; double frame_at;
 };
 static int desktop_dock_capacity(int width) {
-    int n = (width - 105) / 58 - 1;
+    int n = (width - 32 + 8) / 56;
     if (n < 1) n = 1;
     if (n > 10) n = 10;
     return n;
 }
-/* CUI supplies the spring, tooltip and sizing. Fallback glyph colors use
- * the desktop palette; they are not application-provided icons. */
-static cui_color desktop_dock_color(const DockItem *e) {
-    const char *icon = dock_icon(e->class_name); cui_color color;
-    if (!strcmp(icon, CUI_ICON_GLOBE)) color = CUI_RGB(0x557b9c);
-    else if (!strcmp(icon, CUI_ICON_FOLDER)) color = CUI_RGB(0x527d93);
-    else if (!strcmp(icon, CUI_ICON_MUSIC)) color = CUI_RGB(0x927184);
-    else if (!strcmp(icon, CUI_ICON_VIDEO)) color = CUI_RGB(0xb86a6a);
-    else if (!strcmp(icon, CUI_ICON_CODE)) color = CUI_RGB(0x766d95);
-    else if (!strcmp(icon, CUI_ICON_TERMINAL)) color = CUI_RGB(0x303941);
-    else color = CUI_RGB(0x566472);
-    if (e->urgent) return CUI_RGB(0xb86a6a);
-    return e->selected ? color : cui_mix(color, CUI_RGB(0x12141a), .18f);
+/* Use the application's EWMH icon without recoloring or adding a tile. */
+static void desktop_icon_load(Bar *b, DesktopDock *d, DesktopIcon *icon) {
+    Atom type = None; int format = 0, w = 0, h = 0; unsigned long n = 0, left = 0;
+    unsigned char *property = NULL, *rgba = NULL;
+    if (XGetWindowProperty(b->dpy, icon->win, b->dock_icon_atom, 0, WINDOW_ICON_PROPERTY_LONGS,
+                           False, XA_CARDINAL, &type, &format, &n, &left, &property) == Success &&
+        property && type == XA_CARDINAL && format == 32 && !left)
+        rgba = window_icon_rgba((const unsigned long *)property, n, &w, &h);
+    if (property) XFree(property);
+    if (rgba) { icon->texture = cui_image_create(d->ui, w, h, rgba); icon->width = w; icon->height = h; free(rgba); }
 }
-/* Return None for no action, or a window. The separate flag opens the list. */
-static Window desktop_dock_component(cui_ctx *ui, DesktopDock *d, int *list) {
-    int cap = desktop_dock_capacity(d->width), first, end, i; Window chosen = None;
-    int pages = (d->data.count + cap - 1) / cap;
+/* Do not remove another monitor's subscription if a window just moved. */
+static void desktop_icon_unwatch(Bar *b, DesktopDock *owner, Window win) {
+    int p, i;
+    for (p = 0; p < b->panel_count; p++) {
+        DesktopDock *other = b->panels[p].dock;
+        if (!other || other == owner) continue;
+        for (i = 0; i < other->icon_count; i++) if (other->icons[i].win == win) return;
+    }
+    XSelectInput(b->dpy, win, NoEventMask);
+}
+static void desktop_icons_sync(Bar *b, DesktopDock *d) {
+    DesktopIcon next[DWM_DOCK_MAX_WINDOWS] = {{0}}; int i, j;
+    for (i = 0; i < d->data.count; i++) {
+        Window w = d->data.items[i].win;
+        for (j = 0; j < d->icon_count && d->icons[j].win != w; j++);
+        if (j < d->icon_count) { next[i] = d->icons[j]; d->icons[j].win = None; }
+        else { next[i].win = w; XSelectInput(b->dpy, w, PropertyChangeMask); desktop_icon_load(b, d, &next[i]); }
+    }
+    for (j = 0; j < d->icon_count; j++) if (d->icons[j].win) {
+        desktop_icon_unwatch(b, d, d->icons[j].win);
+        if (d->icons[j].texture) cui_image_destroy(d->ui, d->icons[j].texture);
+    }
+    memcpy(d->icons, next, sizeof next); d->icon_count = d->data.count;
+}
+static void desktop_dock_icon_changed(Bar *b, int index, Window win) {
+    DesktopDock *d = b->panels[index].dock; int i;
+    if (!d) return;
+    for (i = 0; i < d->icon_count; i++) if (d->icons[i].win == win) {
+        if (d->icons[i].texture) cui_image_destroy(d->ui, d->icons[i].texture);
+        d->icons[i].texture = 0; d->icons[i].width = d->icons[i].height = 0;
+        desktop_icon_load(b, d, &d->icons[i]); d->dirty = 1; return;
+    }
+}
+typedef struct { cui_texture texture; int width, height, selected, urgent; const char *fallback; } DesktopIconPaint;
+static void desktop_icon_paint(cui_ctx *ui, cui_rect r, void *user) {
+    DesktopIconPaint *p = user; cui_rect image = r;
+    if (p->texture && p->width > 0 && p->height > 0) {
+        float scale = fminf(r.w / p->width, r.h / p->height);
+        image.w = p->width * scale; image.h = p->height * scale;
+        image.x += (r.w - image.w) / 2; image.y += (r.h - image.h) / 2;
+        cui_draw_image(ui, p->texture, image, (cui_rect){0,0,1,1}, CUI_CORNERS(0), CUI_RGB(0xffffff));
+    } else {
+        /* No application-provided icon: a neutral glyph, never a fake logo. */
+        cui_draw_icon(ui, p->fallback, r, r.w * .7f, CUI_COLOR_TEXT_SECONDARY);
+    }
+    if (p->selected || p->urgent)
+        cui_draw_circle(ui, (cui_vec2){r.x + r.w/2, r.y + r.h + 5}, 2, p->urgent ? CUI_COLOR_DANGER : CUI_COLOR_INFO);
+}
+static Window desktop_dock_component(cui_ctx *ui, DesktopDock *d) {
+    int cap = desktop_dock_capacity(d->width), first, end, i;
+    Window chosen = None; int pages = (d->data.count + cap - 1) / cap;
     if (pages < 1) pages = 1;
     if (d->page >= pages) d->page = pages - 1;
     if (d->page < 0) d->page = 0;
     first = d->page * cap; end = first + cap; if (end > d->data.count) end = d->data.count;
     d->hit_count = 0;
-    /* Leave room above the dock for CUI's magnification and tooltip. */
-    cui_column(ui, .width = CUI_FILL, .height = CUI_FILL) {
-        cui_box(ui, .width = CUI_FILL, .height = CUI_PX(DESKTOP_DOCK_HEIGHT - 74)) { }
-        cui_dock(ui, "desktop-dock") {
-            if (cui_dock_item(ui, CUI_ICON_GRID_3X3, "All windows", .badge = pages > 1 ? d->data.count : 0)) *list = 1;
-            d->hit_id[0] = cui_last_id(ui); d->hit[0] = cui_get_rect(ui, d->hit_id[0]); d->hit_count = 1;
-            if (end > first) cui_dock_separator(ui);
+    cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .align = CUI_ALIGN_CENTER) {
+        cui_box(ui, .width = CUI_FILL, .height = CUI_PX(DESKTOP_DOCK_HEIGHT - 62)) { }
+        cui_row(ui, .gap = 8, .align = CUI_ALIGN_CENTER) {
             for (i = first; i < end; i++) {
-                DockItem *e = &d->data.items[i];
-                if (cui_dock_item(ui, dock_icon(e->class_name), e->title, .running = true,
-                                  .color = desktop_dock_color(e))) chosen = e->win;
-                d->hit_id[d->hit_count] = cui_last_id(ui); d->hit[d->hit_count] = cui_get_rect(ui, d->hit_id[d->hit_count]); d->hit_count++;
+                DockItem *e = &d->data.items[i]; DesktopIconPaint paint = {0}; char id[32];
+                cui_canvas_result result;
+                paint.fallback = dock_icon(e->class_name);
+                if (!strcmp(paint.fallback, CUI_ICON_GRID_3X3)) paint.fallback = CUI_ICON_SQUARE;
+                paint.selected = e->selected; paint.urgent = e->urgent;
+                if (i < d->icon_count && d->icons[i].win == e->win) {
+                    paint.texture = d->icons[i].texture; paint.width = d->icons[i].width; paint.height = d->icons[i].height;
+                }
+                snprintf(id, sizeof id, "window-%lu", (unsigned long)e->win);
+                result = cui_canvas(ui, id, CUI_PX(48), CUI_PX(48), desktop_icon_paint, &paint, sizeof paint);
+                d->hit_id[d->hit_count] = cui_last_id(ui); d->hit[d->hit_count] = result.rect; d->hit_count++;
+                cui_tooltip(ui, e->title);
+                if (result.clicked) chosen = e->win;
             }
         }
     }
@@ -62,7 +114,13 @@ static int desktop_dock_index(Bar *b, Window win) {
 }
 static void desktop_dock_destroy(Bar *b, Panel *p) {
     DesktopDock *d = p->dock; if (!d) return;
-    if (d->ui) cui_destroy(d->ui);
+    if (d->ui) {
+        int i; for (i = 0; i < d->icon_count; i++) {
+            desktop_icon_unwatch(b, d, d->icons[i].win);
+            if (d->icons[i].texture) cui_image_destroy(d->ui, d->icons[i].texture);
+        }
+        cui_destroy(d->ui);
+    }
     if (d->win) XDestroyWindow(b->dpy, d->win);
     free(d); p->dock = NULL;
 }
@@ -116,21 +174,20 @@ static int desktop_dock_click_valid(const DesktopDock *d) {
     return !d->pressed || (d->generation == d->press_generation && d->page == d->press_page);
 }
 static void desktop_dock_draw(Bar *b, int index) {
-    Panel *p = &b->panels[index]; DesktopDock *d = p->dock; XImage *image; int list = 0; Window target;
+    Panel *p = &b->panels[index]; DesktopDock *d = p->dock; XImage *image; Window target;
     if (!d || !d->mapped) return;
     image = XCreateImage(b->dpy, DefaultVisual(b->dpy,b->screen), DefaultDepth(b->dpy,b->screen), ZPixmap, 0, NULL, d->width, DESKTOP_DOCK_HEIGHT, 32, 0);
     if (!image) return;
     if (image->bits_per_pixel != 32 || image->byte_order != LSBFirst || image->red_mask != 0xff0000 || image->green_mask != 0xff00 || image->blue_mask != 0xff) { XDestroyImage(image); return; }
     image->data = calloc((size_t)image->bytes_per_line, DESKTOP_DOCK_HEIGHT); if (!image->data) { XDestroyImage(image); return; }
     cui_set_viewport(d->ui, d->width, DESKTOP_DOCK_HEIGHT, 1);
-    cui_begin_frame(d->ui, frame_delta(&d->frame_at)); target = desktop_dock_component(d->ui, d, &list); cui_end_frame(d->ui);
+    cui_begin_frame(d->ui, frame_delta(&d->frame_at)); target = desktop_dock_component(d->ui, d); cui_end_frame(d->ui);
     { int i; for (i=0; i<d->hit_count; i++) d->hit[i]=cui_get_rect(d->ui,d->hit_id[i]); }
     cui_sw_render(b->renderer, cui_get_draw_data(d->ui), image->data, d->width, DESKTOP_DOCK_HEIGHT, image->bytes_per_line, CUI_SW_BGRA);
     desktop_dock_shape(b, d, image, cui_get_draw_data(d->ui)->clear_color); XPutImage(b->dpy, d->win, b->gc, image, 0, 0, 0, 0, d->width, DESKTOP_DOCK_HEIGHT);
     XDestroyImage(image); d->dirty = 0;
-    if (!desktop_dock_click_valid(d)) { target = None; list = 0; }
+    if (!desktop_dock_click_valid(d)) target = None;
     if (target) send_command(b, DWM_DOCK_FOCUS_COMMAND, (long)target, p->id);
-    if (list) { use_panel(b, index); open_popup(b, 9); use_panel(b, 0); }
 }
 static int desktop_dock_shape_available(Bar *b) {
     typedef int (*Query)(Display *, int *, int *);
@@ -164,7 +221,7 @@ static void desktop_dock_sync(Bar *b, int index, int refresh) {
         d->width=width; d->x=x; d->y=y; d->monitor=p->id; refresh=1; XMoveResizeWindow(b->dpy,d->win,x,y,width,DESKTOP_DOCK_HEIGHT);
         send_command(b,DWM_DOCK_REGISTER_COMMAND,(long)d->win,p->id); d->dirty=1;
     }
-    if (refresh) { dock_load(b,p->id,&d->data); d->generation++; d->dirty=1; }
+    if (refresh) { dock_load(b,p->id,&d->data); desktop_icons_sync(b,d); d->generation++; d->dirty=1; }
     if (p->fullscreen) { if (d->mapped) {
         XUnmapWindow(b->dpy,d->win);
         cui_input_mouse_leave(d->ui); cui_input_focus(d->ui,false);

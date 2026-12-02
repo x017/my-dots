@@ -26,7 +26,7 @@ install(TARGETS cui-bar RUNTIME DESTINATION bin)
 
 include(CTest)
 if(BUILD_TESTING)
-  foreach(test components_test notification_clear_test island_test hover_test cui_upgrade_test session_menu_test navigation_test layout_test dot_clock_test weather_test keymap_test dock_test dock_x11_test desktop_dock_test)
+  foreach(test components_test notification_clear_test island_test hover_test cui_upgrade_test session_menu_test navigation_test layout_test dot_clock_test weather_test window_icon_test desktop_icon_x11_test keymap_test dock_test dock_x11_test desktop_dock_test)
     add_executable(${test} tests/${test}.c)
     target_compile_definitions(${test} PRIVATE _POSIX_C_SOURCE=200809L)
     target_compile_options(${test} PRIVATE -Wall -Wextra -Wno-unused-function -ffunction-sections -fdata-sections)

@@ -77,7 +77,7 @@ typedef struct {
     Window root, win;
     GC gc;
     Atom selection, manager, opcode, orientation, visual, xembed, xembed_info;
-    Atom state_atom, command_atom, wm_atom, xkb_rules, dock_atom, dock_title_atom, dock_utf8_atom;
+    Atom state_atom, command_atom, wm_atom, xkb_rules, dock_atom, dock_title_atom, dock_utf8_atom, dock_icon_atom;
     unsigned long active, occupied, urgent;
     int mx, my, mw, tag_count, worker_fd, worker_busy, worker_completed, worker_waiting;
     Panel panels[16]; int panel_count, current;
@@ -1614,6 +1614,7 @@ int main(void) {
     b.wm_atom = XInternAtom(b.dpy, "_NET_SUPPORTING_WM_CHECK", False);
     b.dock_atom = XInternAtom(b.dpy, DWM_DOCK_PROPERTY, False);
     b.dock_title_atom = XInternAtom(b.dpy, "_NET_WM_NAME", False);
+    b.dock_icon_atom = XInternAtom(b.dpy, "_NET_WM_ICON", False);
     b.dock_utf8_atom = XInternAtom(b.dpy, "UTF8_STRING", False);
     b.xkb_rules = XInternAtom(b.dpy, "_XKB_RULES_NAMES", False);
     attr.override_redirect = True; attr.background_pixel = BlackPixel(b.dpy, b.screen);
@@ -1796,6 +1797,8 @@ int main(void) {
                     desktop_dock_sync(&b, i, 1);
                     if (b.panels[i].dock) send_command(&b, DWM_DOCK_REGISTER_COMMAND, (long)b.panels[i].dock->win, b.panels[i].id);
                 }
+            } else if (e.type == PropertyNotify && e.xproperty.atom == b.dock_icon_atom) {
+                for (i = 0; i < b.panel_count; i++) desktop_dock_icon_changed(&b, i, e.xproperty.window);
             } else if (e.type == PropertyNotify && (index = icon_index(&b, e.xproperty.window)) >= 0 && e.xproperty.atom == b.xembed_info) {
                 int mapped = icon_mapped(&b, b.icons[index].win);
                 if (mapped != b.icons[index].mapped) { b.icons[index].mapped = mapped; position_icons(&b); dirty = 1; }
