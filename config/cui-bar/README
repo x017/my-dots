@@ -93,17 +93,16 @@ cycle through the XKB layouts actually configured in the session. Click a
 workspace to view it on that monitor. Click volume, network or
 Bluetooth to open the bar's integrated CUI control popup on that monitor. Click
 the clock to open its calendar, with previous, next and today controls.
-The popup has an Overview with a prominent volume control, Wi-Fi and Bluetooth
-switches, and a display shortcut. A fixed section sidebar keeps navigation
-within reach while the content scrolls; narrow windows use an icon toolbar. Wi-Fi networks and Bluetooth devices have separate
-cards; choose Details on a card to manage it in place. It can scan, connect and disconnect
-them,
-control radios, adjust/mute audio, and select display resolutions and refresh
-rates; Escape or Close dismisses it. Volume changes made while
-another action runs are retained and sent when the worker becomes free. Right-click
+The popup has an Overview with a volume control, CUI Wi-Fi and Bluetooth
+control tiles, and a display shortcut. The Wi-Fi and Bluetooth pages use the
+same tiles for radio power, with separate cards for networks and devices.
+Choose Details on a card to manage it in place. A fixed section sidebar keeps
+navigation within reach while the content scrolls; narrow windows use an icon
+toolbar. Escape or Close dismisses the popup. Volume changes made while another
+action runs are retained and sent when the worker becomes free. Right-click
 volume to mute, scroll it to adjust by 2%, or right-click network/Bluetooth to
-toggle the radio directly. Lock starts mel after preparing the English XKB
-layout and server-side Win+Space shortcut; see ../dwm/README. NetworkManager/nmcli, BlueZ/
+toggle the radio directly. Lock launches `slock`, which must be installed
+separately; test it before relying on it. NetworkManager/nmcli, BlueZ/
 bluetoothctl and PulseAudio or PipeWire/pactl are needed for their respective
 controls. Passwords are sent via a private pipe rather than command arguments;
 WPA enterprise and hidden networks need Network settings. Bluetooth pairing

@@ -111,8 +111,7 @@ static const char *termcmd[] = {"ghostty", NULL};
 /* With CUI=1 the native command-palette launcher takes Alt+P instead. */
 static const char *roficmd[] = {"rofi", "-show", "drun", NULL};
 #endif
-static const char *powercmd[] = {"mel", "--power", NULL};
-static const char *lockcmd[] = {"mel", NULL};
+static const char *lockcmd[] = {"slock", NULL};
 static const Key keys[] = {
     /* modifier                     key        function        argument */
 #ifdef DWM_CUI
@@ -134,7 +133,7 @@ static const Key keys[] = {
     {MODKEY, XK_space, setlayout, {0}},
     {MODKEY | ShiftMask, XK_space, togglefloating, {0}},
     {MODKEY, XK_0, view, {.ui = ~0}},
-    {MODKEY | ShiftMask, XK_l, lockscreen, {.v = lockcmd}},
+    {MODKEY | ShiftMask, XK_l, spawn, {.v = lockcmd}},
     {MODKEY | ShiftMask, XK_0, tag, {.ui = ~0}},
     {MODKEY, XK_comma, focusmon, {.i = -1}},
     {MODKEY, XK_period, focusmon, {.i = +1}},
@@ -159,7 +158,7 @@ static const Key keys[] = {
     {Mod4Mask, XK_space, togglekeyboardgroup, {0}},
     TAGKEYS(XK_1, 0) TAGKEYS(XK_2, 1) TAGKEYS(XK_3, 2) TAGKEYS(XK_4, 3)
         TAGKEYS(XK_5, 4) TAGKEYS(XK_6, 5) TAGKEYS(XK_7, 6) TAGKEYS(XK_8, 7)
-            TAGKEYS(XK_9, 8){MODKEY, XK_m, spawn, {.v = powercmd}},
+            TAGKEYS(XK_9, 8)
 };
 
 /* button definitions */

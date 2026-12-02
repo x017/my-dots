@@ -7,6 +7,7 @@ typedef struct {
 } UIState;
 
 #include "theme.h"
+#include "radio_tile.h"
 
 /* A fixed sidebar on roomy windows, compact icon navigation on small screens. */
 static void dashboard_nav(cui_ctx *ui, UIState *state, bool compact) {
@@ -44,9 +45,13 @@ static void volume_control(cui_ctx *ui, UIState *state, const Snapshot *s, bool 
 /* Overview provides quick actions without making individual settings pages
  * inaccessible; its controls use exactly the same asynchronous backend. */
 static void dashboard_home(cui_ctx *ui, UIState *state, const Snapshot *s, const DesktopState *d, bool busy) {
-    const char *ssid = NULL; int i, connected = 0; bool wifi = s->wifi_enabled, bt = s->bluetooth_enabled;
+    const char *ssid = NULL, *wifi_detail, *bt_detail; char bt_count[32];
+    int i, connected = 0; bool wifi = s->wifi_enabled, bt = s->bluetooth_enabled;
     for (i = 0; i < s->networks_count; i++) if (s->networks[i].active) { ssid = s->networks[i].ssid; break; }
     for (i = 0; i < s->devices_count; i++) if (s->devices[i].connected) connected++;
+    wifi_detail = !s->wifi_available ? "Unavailable" : !wifi ? "Off" : ssid ? "Connected" : "Not connected";
+    snprintf(bt_count, sizeof bt_count, "%d connected", connected);
+    bt_detail = !s->bluetooth_available ? "Unavailable" : !bt ? "Off" : s->connected_known ? bt_count : "Status unavailable";
     cui_column(ui, .width = CUI_FILL, .gap = 5) {
         cui_text(ui, "YOUR SESSION", .size = 10, .color = CUI_COLOR_INFO);
         cui_text(ui, "Overview", .font = CUI_FONT_MEDIUM, .size = 22);
@@ -69,35 +74,18 @@ static void dashboard_home(cui_ctx *ui, UIState *state, const Snapshot *s, const
     cui_column(ui, .width = CUI_FILL, .gap = 4) {
         cui_text(ui, "CONNECTIONS", .size = 10, .color = CUI_COLOR_TEXT_SECONDARY);
     }
-    cui_card(ui, .width = CUI_FILL, .pad = 14, .gap = 10) {
-        cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 8) {
-            cui_text(ui, CUI_ICON_WIFI, .font = CUI_FONT_ICONS, .size = 18, .color = CUI_COLOR_INFO);
-            cui_column(ui, .width = CUI_FILL, .gap = 2) {
-                cui_text(ui, "Wi-Fi", .font = CUI_FONT_MEDIUM, .size = 14);
-                cui_text(ui, !s->wifi_available ? "Unavailable" : !wifi ? "Off" : ssid && s->wifi_device[0] ? ssid : s->wifi_device[0] ? "Connected" : "Not connected", .size = 11, .color = CUI_COLOR_TEXT_SECONDARY);
-            }
-            if (cui_switch(ui, "##home-wifi", &wifi, .disabled = busy || !s->wifi_available))
-                request_action(wifi ? ACT_WIFI_ON : ACT_WIFI_OFF, NULL, NULL, 0);
-            cui_id_scope(ui, "home-networks") {
-                if (cui_button(ui, "", .icon = CUI_ICON_ARROW_RIGHT, .tooltip = "Networks", .size = CUI_SIZE_SM, .variant = CUI_BUTTON_GHOST)) state->page = 0;
-            }
-        }
-        cui_separator(ui);
-        cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 8) {
-            cui_text(ui, CUI_ICON_LINK, .font = CUI_FONT_ICONS, .size = 18, .color = CUI_COLOR_INFO);
-            cui_column(ui, .width = CUI_FILL, .gap = 2) {
-                cui_text(ui, "Bluetooth", .font = CUI_FONT_MEDIUM, .size = 14);
-                if (!s->bluetooth_available) cui_secondary(ui, "Unavailable");
-                else if (!bt) cui_secondary(ui, "Off");
-                else if (s->connected_known) cui_textf(ui, "%d connected", connected);
-                else cui_secondary(ui, "Status unavailable");
-            }
-            if (cui_switch(ui, "##home-bt", &bt, .disabled = busy || !s->bluetooth_available))
-                request_action(bt ? ACT_BT_ON : ACT_BT_OFF, NULL, NULL, 0);
-            cui_id_scope(ui, "home-devices") {
-                if (cui_button(ui, "", .icon = CUI_ICON_ARROW_RIGHT, .tooltip = "Devices", .size = CUI_SIZE_SM, .variant = CUI_BUTTON_GHOST)) state->page = 1;
-            }
-        }
+    cui_box(ui, .dir = CUI_GRID, .columns = 2, .width = CUI_FILL, .gap = 10) {
+        dashboard_radio_tile(ui, "Wi-Fi", CUI_ICON_WIFI, wifi_detail, wifi,
+                             busy || !s->wifi_available, false, ACT_WIFI_ON, ACT_WIFI_OFF);
+        dashboard_radio_tile(ui, "Bluetooth", CUI_ICON_LINK, bt_detail, bt,
+                             busy || !s->bluetooth_available, false, ACT_BT_ON, ACT_BT_OFF);
+    }
+    if (s->wifi_available && wifi && ssid) cui_textf(ui, "Connected to %s", ssid);
+    cui_row(ui, .width = CUI_FILL, .gap = 8, .wrap = true) {
+        if (cui_button(ui, "Wi-Fi settings", .size = CUI_SIZE_SM, .variant = CUI_BUTTON_GHOST,
+                       .icon_right = CUI_ICON_ARROW_RIGHT)) state->page = 0;
+        if (cui_button(ui, "Bluetooth settings", .size = CUI_SIZE_SM, .variant = CUI_BUTTON_GHOST,
+                       .icon_right = CUI_ICON_ARROW_RIGHT)) state->page = 1;
     }
     cui_card(ui, .width = CUI_FILL, .pad = 14, .gap = 8) {
         cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 8) {
@@ -116,14 +104,9 @@ static void dashboard_home(cui_ctx *ui, UIState *state, const Snapshot *s, const
 static void wifi_page(cui_ctx *ui, UIState *state, const Snapshot *s, bool busy) {
     int i; bool enabled = s->wifi_enabled;
     cui_card(ui, .width = CUI_FILL, .pad = 16, .gap = 12) {
-        cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 12) {
-            cui_column(ui, .width = CUI_FILL, .gap = 4) {
-                cui_text(ui, "Wireless", .font = CUI_FONT_MEDIUM, .size = 16);
-                cui_secondary(ui, s->wifi_available ? (enabled ? "Wi-Fi is on · Manage your connection" : "Wi-Fi is off") : "NetworkManager is unavailable");
-            }
-            if (cui_switch(ui, "##wifi", &enabled, .disabled = busy || !s->wifi_available))
-                request_action(enabled ? ACT_WIFI_ON : ACT_WIFI_OFF, NULL, NULL, 0);
-        }
+        dashboard_radio_tile(ui, "Wi-Fi", CUI_ICON_WIFI,
+                             s->wifi_available ? (enabled ? "On" : "Off") : "NetworkManager unavailable",
+                             enabled, busy || !s->wifi_available, true, ACT_WIFI_ON, ACT_WIFI_OFF);
         cui_row(ui, .gap = 8, .wrap = true) {
             if (cui_button(ui, "Scan", .icon = CUI_ICON_REFRESH_CW, .size = CUI_SIZE_SM, .disabled = busy || !s->wifi_enabled))
                 request_action(ACT_WIFI_SCAN, NULL, NULL, 0);
@@ -184,14 +167,9 @@ static void wifi_page(cui_ctx *ui, UIState *state, const Snapshot *s, bool busy)
 static void bluetooth_page(cui_ctx *ui, UIState *state, const Snapshot *s, bool busy) {
     int i; bool enabled = s->bluetooth_enabled;
     cui_card(ui, .width = CUI_FILL, .pad = 16, .gap = 12) {
-        cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 12) {
-            cui_column(ui, .width = CUI_FILL, .gap = 4) {
-                cui_text(ui, "Bluetooth", .font = CUI_FONT_MEDIUM, .size = 16);
-                cui_secondary(ui, s->bluetooth_available ? (enabled ? "On · Ready to connect" : "Bluetooth is off") : "Controller or BlueZ unavailable");
-            }
-            if (cui_switch(ui, "##bluetooth", &enabled, .disabled = busy || !s->bluetooth_available))
-                request_action(enabled ? ACT_BT_ON : ACT_BT_OFF, NULL, NULL, 0);
-        }
+        dashboard_radio_tile(ui, "Bluetooth", CUI_ICON_LINK,
+                             s->bluetooth_available ? (enabled ? "On" : "Off") : "BlueZ unavailable",
+                             enabled, busy || !s->bluetooth_available, true, ACT_BT_ON, ACT_BT_OFF);
         cui_row(ui, .gap = 8, .wrap = true) {
             if (cui_button(ui, "Scan for devices", .icon = CUI_ICON_REFRESH_CW, .size = CUI_SIZE_SM, .disabled = busy || !enabled))
                 request_action(ACT_BT_SCAN, NULL, NULL, 0);
