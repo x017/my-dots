@@ -97,7 +97,7 @@ typedef struct {
     DockData dock_data; unsigned long dock_generation, dock_press_generation;
     int dock_page, dock_press_page, dock_mouse_in_progress;
     int island_fd, island_initialized, island_live; double island_notice_until; IslandFrame island;
-    cui_ctx *popup_ui;
+    cui_ctx *popup_ui; double popup_frame_at, tooltip_frame_at;
     cui_texture album_texture; char album_url[1024]; int album_fd; unsigned int album_serial;
     float music_seek; int music_seek_pending; char seek_player[128], seek_track[256], seek_title[192], seek_artist[160];
     int card_mouse_down, card_seek_valid;
@@ -301,6 +301,23 @@ static void read_stats(Bar *b);
 static double island_now(void) {
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
     return ts.tv_sec + ts.tv_nsec / 1000000000.0;
+}
+static float frame_delta(double *last) {
+    double now = island_now(), elapsed = *last > 0 ? now - *last : 1.0/60.0;
+    *last = now;
+    return (float)(elapsed > 0 ? elapsed : 1.0/60.0);
+}
+/* Respect CUI's animation and tooltip timers rather than redrawing at 4 FPS. */
+static void timeout_for_cui(struct timeval *timeout, cui_ctx *ui) {
+    float seconds; long micros, current;
+    if (!ui) return;
+    seconds = cui_needs_redraw(ui) ? 1.0f/60.0f : cui_next_wakeup(ui);
+    if (seconds < 0) return;
+    if (seconds > 3600) seconds = 3600;
+    micros = (long)(seconds * 1000000.0f);
+    if (micros < 1000) micros = 1000;
+    current = timeout->tv_sec * 1000000L + timeout->tv_usec;
+    if (micros < current) { timeout->tv_sec = micros / 1000000L; timeout->tv_usec = micros % 1000000L; }
 }
 static int start_island(Bar *b) {
     int fd[2]; pid_t child;
@@ -691,9 +708,7 @@ static void open_popup(Bar *b, int page) {
     iface = cui_sw_iface(b->renderer);
     b->popup_ui = cui_create(&(cui_ctx_desc){ .renderer = iface, .theme = CUI_THEME_DARK });
     if (!b->popup_ui) { XDestroyWindow(b->dpy, b->popup); b->popup = None; return; }
-    style(b->popup_ui);
-    cui_font_set_role(b->popup_ui, CUI_FONT_BODY, CUI_FONT_MONO);
-    cui_font_set_role(b->popup_ui, CUI_FONT_MEDIUM, CUI_FONT_MONO);
+    style(b->popup_ui); b->popup_frame_at = 0;
     cui_persian_fallback(b->popup_ui);
     b->popup_width = width; b->popup_height = height; b->popup_monitor = p->id;
     b->card_mouse_down = b->card_seek_valid = 0;
@@ -955,7 +970,7 @@ static int draw_popup(Bar *b) {
     image->data = calloc((size_t)image->bytes_per_line, b->popup_height);
     if (!image->data) { XDestroyImage(image); return 0; }
     cui_set_viewport(ui, b->popup_width, b->popup_height, 1);
-    cui_begin_frame(ui, 0.05f);
+    cui_begin_frame(ui, frame_delta(&b->popup_frame_at));
     if (b->popup_calendar) {
         cui_scroll(ui, .id = "calendar", .width = CUI_FILL, .height = CUI_FILL, .pad = 10, .gap = 8) {
             calendar_page(ui, b);
@@ -1268,8 +1283,8 @@ static void close_tooltip(Bar *b) {
 static void hover_icon(cui_ctx *ui, const char *glyph) {
     cui_box(ui, .width = CUI_PX(36), .height = CUI_PX(36), .dir = CUI_STACK,
             .align = CUI_ALIGN_CENTER, .justify = CUI_JUSTIFY_CENTER,
-            .radius = 11, .bg = CUI_RGB(0x23313b)) {
-        cui_text(ui, glyph, .font = CUI_FONT_ICONS, .size = 16, .color = CUI_RGB(0x91b9d5));
+            .radius = 11, .bg = CUI_COLOR_SURFACE_RAISED) {
+        cui_text(ui, glyph, .font = CUI_FONT_ICONS, .size = 16, .color = CUI_COLOR_INFO);
     }
 }
 static void simple_tooltip(cui_ctx *ui, const Bar *b) {
@@ -1323,11 +1338,11 @@ static void simple_tooltip(cui_ctx *ui, const Bar *b) {
     cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 11) {
         hover_icon(ui, glyph);
         cui_column(ui, .width = CUI_GROW(1), .gap = 3) {
-            cui_text(ui, title, .font = CUI_FONT_MEDIUM, .size = 14, .nowrap = true, .color = CUI_RGB(0xe9eff6));
-            cui_text(ui, detail, .width = CUI_FILL, .size = 12, .nowrap = true, .color = CUI_RGB(0xaebdcc));
+            cui_text(ui, title, .font = CUI_FONT_MEDIUM, .size = 14, .nowrap = true, .color = CUI_COLOR_FOREGROUND);
+            cui_text(ui, detail, .width = CUI_FILL, .size = 12, .nowrap = true, .color = CUI_COLOR_TEXT_SECONDARY);
         }
     }
-    cui_text(ui, hint, .width = CUI_FILL, .size = 11, .nowrap = true, .color = CUI_RGB(0x82909d));
+    cui_text(ui, hint, .width = CUI_FILL, .size = 11, .nowrap = true, .color = CUI_COLOR_TEXT_MUTED);
 }
 /* Limit core rows to the available height as well as width. */
 static int hover_cpu_cols(int width) {
@@ -1352,7 +1367,7 @@ static void metrics_tooltip(cui_ctx *ui, const Bar *b) {
                                          .unit = "%", .no_needle = true, .ticks = -1);
         else hover_icon(ui, b->tooltip_kind == TIP_CPU ? CUI_ICON_CPU : CUI_ICON_DATABASE);
         cui_column(ui, .width = CUI_GROW(1), .gap = 4) {
-            cui_text(ui, title, .font = CUI_FONT_MEDIUM, .size = 15, .color = CUI_RGB(0xe9eff6));
+            cui_text(ui, title, .font = CUI_FONT_MEDIUM, .size = 15, .color = CUI_COLOR_FOREGROUND);
             if (value < 0) cui_secondary(ui, "Data unavailable");
             else if (b->tooltip_kind == TIP_CPU) cui_textf(ui, "%d logical CPUs", b->core_seen);
             else if (b->tooltip_kind == TIP_MEMORY && b->memory_total_kb)
@@ -1365,33 +1380,33 @@ static void metrics_tooltip(cui_ctx *ui, const Bar *b) {
         int cols = hover_cpu_cols(b->tooltip_width), limit = hover_cpu_limit(b), row, col;
         float cell = (float)(b->tooltip_width - 32 - (cols - 1) * 3) / cols;
         if (cell < 1) cell = 1;
-        if (limit) cui_text(ui, "PER-CORE USAGE", .size = 10, .color = CUI_RGB(0x82909d));
+        if (limit) cui_text(ui, "PER-CORE USAGE", .size = 10, .color = CUI_COLOR_TEXT_MUTED);
         for (row = 0; row * cols < limit; row++) cui_row(ui, .width = CUI_FILL, .gap = 3) {
             for (col = 0; col < cols && row * cols + col < limit; col++) {
                 int i = row * cols + col; char text[32];
                 if (b->core_load[i] >= 0) snprintf(text, sizeof text, "CPU%d  %d%%", b->core_id[i], b->core_load[i]);
                 else snprintf(text, sizeof text, "CPU%d  --", b->core_id[i]);
-                cui_text(ui, text, .width = CUI_PX(cell), .size = 11, .nowrap = true, .color = CUI_RGB(0xaebdcc));
+                cui_text(ui, text, .width = CUI_PX(cell), .size = 11, .nowrap = true, .color = CUI_COLOR_TEXT_SECONDARY);
             }
         }
         if (b->core_seen > limit) cui_textf(ui, "%d of %d logical CPUs shown", limit, b->core_seen);
         if (!b->core_count) cui_secondary(ui, "Per-CPU data unavailable");
     } else if (b->tooltip_kind == TIP_MEMORY) {
-        cui_text(ui, "Used excludes reclaimable cache", .width = CUI_FILL, .size = 11, .nowrap = true, .color = CUI_RGB(0x82909d));
+        cui_text(ui, "Used excludes reclaimable cache", .width = CUI_FILL, .size = 11, .nowrap = true, .color = CUI_COLOR_TEXT_MUTED);
     }
 }
 static void clock_tooltip(cui_ctx *ui, Bar *b) {
     time_t now = time(NULL); struct tm tm; char clock[16], date[80];
     localtime_r(&now, &tm); strftime(clock, sizeof clock, "%H:%M", &tm);
     strftime(date, sizeof date, "%A, %d %B %Y", &tm);
-    cui_dot_display(ui, clock, .pitch = 3, .color = CUI_RGB(0x91b9d5));
-    cui_text(ui, date, .font = CUI_FONT_MEDIUM, .size = 12, .color = CUI_RGB(0xaebdcc));
+    cui_dot_display(ui, clock, .pitch = 3, .color = CUI_COLOR_INFO);
+    cui_text(ui, date, .font = CUI_FONT_MEDIUM, .size = 12, .color = CUI_COLOR_TEXT_SECONDARY);
     (void)cui_calendar(ui, "hover-calendar", NULL);
-    cui_text(ui, "Click the clock to open the calendar", .size = 11, .color = CUI_RGB(0x82909d));
+    cui_text(ui, "Click the clock to open the calendar", .size = 11, .color = CUI_COLOR_TEXT_MUTED);
     (void)b;
 }
 static void tooltip_content(cui_ctx *ui, Bar *b) {
-    cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .pad = 16, .gap = 9, .bg = CUI_RGB(0x12171b)) {
+    cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .pad = 16, .gap = 9, .bg = CUI_COLOR_BACKGROUND) {
         if (b->tooltip_kind == TIP_CPU || b->tooltip_kind == TIP_MEMORY || b->tooltip_kind == TIP_BATTERY)
             metrics_tooltip(ui, b);
         else if (b->tooltip_kind == TIP_CLOCK) clock_tooltip(ui, b);
@@ -1409,7 +1424,7 @@ static int draw_tooltip(Bar *b) {
     image->data = calloc((size_t)image->bytes_per_line, b->tooltip_height);
     if (!image->data) { XDestroyImage(image); return 0; }
     cui_set_viewport(b->tooltip_ui, b->tooltip_width, b->tooltip_height, 1);
-    cui_begin_frame(b->tooltip_ui, .016f);
+    cui_begin_frame(b->tooltip_ui, frame_delta(&b->tooltip_frame_at));
     tooltip_content(b->tooltip_ui, b);
     cui_end_frame(b->tooltip_ui);
     cui_sw_render(b->renderer, cui_get_draw_data(b->tooltip_ui), image->data, b->tooltip_width, b->tooltip_height, image->bytes_per_line, CUI_SW_BGRA);
@@ -1441,7 +1456,7 @@ static void hover_panel(Bar *b, int index, int x) {
     b->tooltip_kind = kind; b->tooltip_panel = index; b->tooltip_width = width; b->tooltip_height = height;
     iface = cui_sw_iface(b->renderer); b->tooltip_ui = cui_create(&(cui_ctx_desc){.renderer = iface, .theme = CUI_THEME_DARK});
     if (!b->tooltip_ui) { close_tooltip(b); use_panel(b, 0); return; }
-    style(b->tooltip_ui); cui_set_reduced_motion(b->tooltip_ui, true);
+    style(b->tooltip_ui); b->tooltip_frame_at = 0;
     cui_persian_fallback(b->tooltip_ui);
     if (kind == TIP_CLOCK) b->calendar_month = b->calendar_selected = (cui_date){0};
     XMapRaised(b->dpy, b->tooltip); if (!draw_tooltip(b)) close_tooltip(b);
@@ -1594,17 +1609,20 @@ int main(void) {
         else if (b.popup && b.worker_busy && (popup_state.wifi_scanning || popup_state.bluetooth_scanning) && timeout.tv_sec > 0) {
             timeout.tv_sec = 0; timeout.tv_usec = 50000;
         } else if (b.popup && timeout.tv_sec > 0) { timeout.tv_sec = 0; timeout.tv_usec = 250000; }
+        if (b.popup) timeout_for_cui(&timeout, b.popup_ui);
+        if (b.tooltip) timeout_for_cui(&timeout, b.tooltip_ui);
         for (i = 0; i < b.panel_count; i++) {
             DesktopDock *d = b.panels[i].dock;
-            if (d && d->mapped && (d->mouse_inside || island_now() < d->settle_until) &&
-                (timeout.tv_sec > 0 || timeout.tv_usec > 33333)) { timeout.tv_sec = 0; timeout.tv_usec = 33333; break; }
+            if (d && d->mapped) timeout_for_cui(&timeout, d->ui);
         }
         ready = XPending(b.dpy) ? 0 : select(maxfd + 1, &fds, NULL, NULL, &timeout);
         if (ready == 0) for (i = 0; i < b.panel_count; i++) {
             DesktopDock *d = b.panels[i].dock;
-            if (d && d->mapped && (d->mouse_inside || island_now() < d->settle_until)) d->dirty = 1;
+            if (d && d->mapped && (cui_needs_redraw(d->ui) || cui_next_wakeup(d->ui) >= 0)) d->dirty = 1;
         }
         if (ready == 0 && b.popup) b.popup_dirty = 1;
+        if (ready == 0 && b.tooltip && (cui_needs_redraw(b.tooltip_ui) || cui_next_wakeup(b.tooltip_ui) >= 0))
+            if (!draw_tooltip(&b)) close_tooltip(&b);
         if (ready == 0 && (b.island.playing || b.island_notice_until > island_now())) dirty = 1;
         if (ready < 0 && errno != EINTR) { fprintf(stderr, "cui-bar: select: %s\n", strerror(errno)); result = 1; break; }
         if (ready > 0 && b.album_fd >= 0 && FD_ISSET(b.album_fd, &fds)) {

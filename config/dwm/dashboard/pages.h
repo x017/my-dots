@@ -23,7 +23,7 @@ static void dashboard_nav(cui_ctx *ui, UIState *state, bool compact) {
         for (i = 0; i < 5; i++) {
             cui_id_scope(ui, names[i]) {
                 if (cui_button(ui, compact ? "" : names[i], .icon = icons[i], .size = CUI_SIZE_SM,
-                               .tooltip = names[i], .width = CUI_FILL, .selected = state->page == page[i])) state->page = page[i];
+                               .tooltip = names[i], .width = compact ? CUI_GROW(1) : CUI_FILL, .selected = state->page == page[i])) state->page = page[i];
             }
         }
     }
@@ -91,9 +91,8 @@ static void dashboard_home(cui_ctx *ui, UIState *state, const Snapshot *s, const
     snprintf(bt_count, sizeof bt_count, "%d connected", connected);
     bt_detail = !s->bluetooth_available ? "Unavailable" : !bt ? "Off" : s->connected_known ? bt_count : "Status unavailable";
     cui_column(ui, .width = CUI_FILL, .gap = 5) {
-        cui_text(ui, "YOUR SESSION", .size = 10, .color = CUI_COLOR_INFO);
         cui_text(ui, "Overview", .font = CUI_FONT_MEDIUM, .size = 22);
-        cui_secondary(ui, "Quick access to your everyday controls.");
+        cui_secondary(ui, "Quick controls for this session.");
     }
     /* One prominent, always-visible audio control instead of a grid of tiles. */
     cui_card(ui, .width = CUI_FILL, .pad = 15, .gap = 9) {
@@ -340,12 +339,11 @@ static void audio_page(cui_ctx *ui, UIState *state, const Snapshot *s, bool busy
 /* Shared shell keeps the bar popup and the optional CUI dashboard identical. */
 static bool dashboard_shell(cui_ctx *ui, UIState *state, const Snapshot *s, const DesktopState *d, bool busy) {
     static const char *scroll_ids[] = {"controls-wifi", "controls-bluetooth", "controls-sound", "controls-display", "controls-home"};
-    bool close = false, compact = cui_viewport_size(ui).x < 450;
+    bool close = false, compact = cui_viewport_size(ui).x < 620;
     cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .pad = 14, .gap = 10) {
         cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 10) {
-            cui_column(ui, .width = CUI_FILL, .gap = 2) {
-                cui_text(ui, "CONTROL CENTER", .font = CUI_FONT_MEDIUM, .size = 13);
-                cui_text(ui, "Your desktop, in one place", .size = 10, .color = CUI_COLOR_TEXT_SECONDARY);
+            cui_column(ui, .width = CUI_GROW(1), .gap = 2) {
+                cui_text(ui, "Control center", .font = CUI_FONT_MEDIUM, .size = 19);
             }
             if (cui_button(ui, "Close", .size = CUI_SIZE_SM, .variant = CUI_BUTTON_GHOST)) close = true;
         }
@@ -355,9 +353,7 @@ static bool dashboard_shell(cui_ctx *ui, UIState *state, const Snapshot *s, cons
         if (compact) dashboard_nav(ui, state, true);
         cui_row(ui, .width = CUI_FILL, .height = CUI_FILL, .gap = 12) {
             if (!compact) {
-                cui_column(ui, .width = CUI_PX(124), .height = CUI_FILL, .pad = 8, .gap = 10,
-                           .bg = CUI_RGB(0x121417), .border = 1, .border_color = CUI_RGB(0x1e2025), .radius = 10) {
-                    cui_text(ui, "SECTIONS", .size = 10, .color = CUI_COLOR_TEXT_SECONDARY);
+                cui_column(ui, .width = CUI_PX(136), .height = CUI_FILL, .gap = 10) {
                     dashboard_nav(ui, state, false);
                     cui_spacer(ui);
                     cui_text(ui, "DWM / SESSION", .size = 9, .color = CUI_COLOR_TEXT_SECONDARY);

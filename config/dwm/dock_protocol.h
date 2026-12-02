@@ -11,10 +11,13 @@
 static inline int dock_reserve_geometry(int mx, int my, int mw, int mh,
                                         int x, int y, int w, int h, int override_redirect) {
     long long right = (long long)mx + mw, bottom = (long long)my + mh;
-    long long reserve = bottom - y;
+    long long gap = bottom - ((long long)y + h), reserve;
     if (!override_redirect || mw <= 0 || mh <= 0 || w <= 0 || h <= 0 || h > 160 ||
-        x < mx || (long long)x + w > right || y < my || (long long)y + h > bottom ||
-        reserve > 180 || reserve >= mh) return 0;
+        x < mx || (long long)x + w > right || y < my || gap < 0 || gap > 32) return 0;
+    /* The upper part of the shaped window is for CUI's hover animation and
+     * tooltip, not a permanently occupied desktop strip. */
+    reserve = gap + (h < 80 ? h : 80);
+    if (reserve >= mh) return 0;
     return (int)reserve;
 }
 static inline int dock_focus_allowed(int same_monitor, int visible, int fullscreen_locked, int already_focused) {

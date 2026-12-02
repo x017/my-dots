@@ -5,31 +5,23 @@
 static Snapshot snapshot;
 static DesktopState desktop;
 static void frame(cui_ctx *ui, UIState *st) {
-    cui_begin_frame(ui, .016f);
-    dashboard_shell(ui, st, &snapshot, &desktop, false);
-    cui_end_frame(ui);
+    cui_begin_frame(ui, .016f); dashboard_shell(ui, st, &snapshot, &desktop, false); cui_end_frame(ui);
 }
-static void click(cui_ctx *ui, UIState *st, int x, int y) {
-    cui_input_mouse_move(ui, x, y); frame(ui, st);
-    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true); frame(ui, st);
-    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false); frame(ui, st); frame(ui, st);
+static void nav(cui_ctx *ui, UIState *st, const char *name, int compact, int expected, int width) {
+    cui_rect r; cui_push_id(ui, name); r = cui_get_rect(ui, cui_make_id(ui, compact ? "" : name)); cui_pop_id(ui);
+    assert(r.w > 0 && r.x >= 0 && r.x + r.w <= width && r.y >= 0 && r.y + r.h <= 650);
+    cui_input_mouse_move(ui, r.x + r.w/2, r.y + r.h/2); frame(ui,st);
+    cui_input_mouse_button(ui,CUI_MOUSE_LEFT,true); frame(ui,st);
+    cui_input_mouse_button(ui,CUI_MOUSE_LEFT,false); frame(ui,st); frame(ui,st); assert(st->page == expected);
 }
 int main(void) {
-    cui_sw_renderer *r = cui_sw_create(); cui_renderer_iface iface = cui_sw_iface(r);
-    cui_ctx *ui = cui_create(&(cui_ctx_desc){.renderer = iface, .theme = CUI_THEME_DARK});
-    UIState st = {.page = 4}; style(ui);
-    cui_font_set_role(ui, CUI_FONT_BODY, CUI_FONT_MONO);
-    cui_font_set_role(ui, CUI_FONT_MEDIUM, CUI_FONT_MONO);
-    cui_set_viewport(ui, 490, 650, 1); frame(ui, &st);
-    click(ui, &st, 72, 142); assert(st.page == 0);
-    click(ui, &st, 72, 250); assert(st.page == 3);
-    click(ui, &st, 72, 106); assert(st.page == 4);
-    { cui_rect r = cui_get_rect(ui, cui_make_id(ui, "Bluetooth settings"));
-      assert(r.w > 0 && r.h > 0 && r.y + r.h <= 650);
-      click(ui, &st, (int)(r.x + r.w / 2), (int)(r.y + r.h / 2)); assert(st.page == 1); }
-    cui_set_viewport(ui, 360, 650, 1); st.page = 4; frame(ui, &st);
-    click(ui, &st, 112, 73); assert(st.page == 0);
-    click(ui, &st, 312, 73); assert(st.page == 3);
-    puts("sidebar, compact navigation and overview shortcut passed");
-    cui_destroy(ui); cui_sw_destroy(r); return 0;
+    const int widths[] = {360,490,760}; int i;
+    cui_sw_renderer *r=cui_sw_create(); cui_ctx *ui=cui_create(&(cui_ctx_desc){.renderer=cui_sw_iface(r),.theme=CUI_THEME_DARK});
+    UIState st={.page=4}; assert(r && ui); style(ui); cui_set_reduced_motion(ui,true);
+    for(i=0;i<3;i++) {
+        int w=widths[i], compact=w<620; cui_set_viewport(ui,w,650,1); st.page=4; frame(ui,&st); frame(ui,&st);
+        nav(ui,&st,"Wi-Fi",compact,0,w); nav(ui,&st,"Display",compact,3,w);
+        nav(ui,&st,"Overview",compact,4,w); nav(ui,&st,"Bluetooth",compact,1,w);
+    }
+    cui_destroy(ui); cui_sw_destroy(r); puts("responsive dashboard navigation passed"); return 0;
 }

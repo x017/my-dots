@@ -35,6 +35,7 @@ int main(void) {
     assert(!dock_reserve_geometry(0,0,1920,1080,580,992,760,80,0));
     assert(!dock_reserve_geometry(0,0,1920,1080,1900,992,760,80,1));
     assert(!dock_reserve_geometry(0,0,1920,1080,580,100,760,80,1));
+    assert(dock_reserve_geometry(0,0,1920,1080,580,928,760,144,1)==88);
     assert(!dock_reserve_geometry(0,0,1920,1080,580,1050,760,80,1));
     puts("visible workspace windows, selected monitor and bounded export passed"); return 0;
 }
