@@ -2,8 +2,8 @@
 #ifndef DWM_DASHBOARD_UI_FONTS_H
 #define DWM_DASHBOARD_UI_FONTS_H
 
-/* CUI's bundled proportional fonts are the gallery defaults. The optional
- * override remains available; Persian fallback is independent of this choice. */
+/* CUI's bundled proportional fonts remain readable in dense controls. The
+ * optional override and Persian fallback are independent of the palette. */
 static void ui_fonts_setup(cui_ctx *ui) {
     const char *override = getenv("DWM_DASHBOARD_FONT");
     if (override && *override) {

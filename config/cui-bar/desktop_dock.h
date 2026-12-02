@@ -16,19 +16,19 @@ static int desktop_dock_capacity(int width) {
     if (n > 10) n = 10;
     return n;
 }
-/* The gallery's actual dock defaults provide its spring, tooltip and sizing.
- * Class-based icons are a fallback; they are not application-provided icons. */
+/* CUI supplies the spring, tooltip and sizing. Fallback glyph colors use
+ * the desktop palette; they are not application-provided icons. */
 static cui_color desktop_dock_color(const DockItem *e) {
     const char *icon = dock_icon(e->class_name); cui_color color;
-    if (!strcmp(icon, CUI_ICON_GLOBE)) color = CUI_RGB(0x3b82f6);
-    else if (!strcmp(icon, CUI_ICON_FOLDER)) color = CUI_RGB(0x0ea5e9);
-    else if (!strcmp(icon, CUI_ICON_MUSIC)) color = CUI_RGB(0xec4899);
-    else if (!strcmp(icon, CUI_ICON_VIDEO)) color = CUI_RGB(0xef4444);
-    else if (!strcmp(icon, CUI_ICON_CODE)) color = CUI_RGB(0x8b5cf6);
-    else if (!strcmp(icon, CUI_ICON_TERMINAL)) color = CUI_RGB(0x27272a);
-    else color = CUI_RGB(0x4b5563);
-    if (e->urgent) return CUI_RGB(0xef4444);
-    return e->selected ? color : cui_mix(color, CUI_RGB(0x202124), .18f);
+    if (!strcmp(icon, CUI_ICON_GLOBE)) color = CUI_RGB(0x557b9c);
+    else if (!strcmp(icon, CUI_ICON_FOLDER)) color = CUI_RGB(0x527d93);
+    else if (!strcmp(icon, CUI_ICON_MUSIC)) color = CUI_RGB(0x927184);
+    else if (!strcmp(icon, CUI_ICON_VIDEO)) color = CUI_RGB(0xb86a6a);
+    else if (!strcmp(icon, CUI_ICON_CODE)) color = CUI_RGB(0x766d95);
+    else if (!strcmp(icon, CUI_ICON_TERMINAL)) color = CUI_RGB(0x303941);
+    else color = CUI_RGB(0x566472);
+    if (e->urgent) return CUI_RGB(0xb86a6a);
+    return e->selected ? color : cui_mix(color, CUI_RGB(0x12141a), .18f);
 }
 /* Return None for no action, or a window. The separate flag opens the list. */
 static Window desktop_dock_component(cui_ctx *ui, DesktopDock *d, int *list) {

@@ -115,7 +115,7 @@ dock hides for fullscreen windows. dwm reserves space for it so tiled windows
 are not covered; floating windows can overlap it. The dock requires X Shape; if
 unavailable, use Open windows in the session menu or right-click the workspace
 rail instead. Icons are generic class-based symbols, not installed application
-icons. Control popups and the dock use CUI's dark theme and proportional fonts. An older or missing dwm shows an unavailable message in the window list;
+icons. Control popups and the dock use CUI components with the desktop's Editor Dark palette and proportional fonts. An older or missing dwm shows an unavailable message in the window list;
 snapshots above 128 windows report truncation. Click volume, network or
 Bluetooth to open the bar's integrated CUI control popup on that monitor. Hover
 the dot-matrix clock for a larger display and calendar preview; click it to open
