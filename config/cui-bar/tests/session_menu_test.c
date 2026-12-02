@@ -21,6 +21,7 @@ int main(void) {
     for (w = 300; w <= 400; w += 100) {
         cui_set_viewport(ui, w, 480, 1); frame(ui); frame(ui);
         click(ui, "Desktop settings", SESSION_SETTINGS, w); frame(ui);
+        click(ui, "Open windows", SESSION_WINDOWS, w); frame(ui);
         click(ui, "Keyboard shortcuts", SESSION_SHORTCUTS, w); frame(ui);
         click(ui, "Lock screen", SESSION_LOCK, w); frame(ui);
         click(ui, "Power menu", SESSION_POWER, w); frame(ui);

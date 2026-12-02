@@ -38,6 +38,7 @@
 #include <locale.h>
 #include <limits.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -294,7 +295,7 @@ static int sw, sh; /* X display screen geometry width, height */
 static int bh;     /* bar height */
 static int (*xerrorxlib)(Display *, XErrorEvent *);
 static unsigned int numlockmask = 0;
-static Atom xkbrules, barstateatom, barcommandatom, paletteatom;
+static Atom xkbrules, barstateatom, barcommandatom, paletteatom, dockatom;
 static void publishbar(void);
 static void (*handler[LASTEvent])(XEvent *) = {
     [ButtonPress] = buttonpress,
@@ -322,6 +323,7 @@ static Window root, wmcheckwin;
 /* configuration, allows nested code to access above variables */
 #include "config.h"
 #include "keymap_export.h"
+#include "dock_export.h"
 
 /* IPC v3 adds one per-monitor flag for a selected, visible fullscreen client. */
 static void publishbar(void) {
@@ -343,6 +345,7 @@ static void publishbar(void) {
   }
   data[1] = n;
   XChangeProperty(dpy, root, barstateatom, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)data, 3 + n * 9);
+  publishdock();
 }
 
 
@@ -1641,6 +1644,7 @@ void cleanup(void) {
   XDeleteProperty(dpy, root, netatom[NetActiveWindow]);
   XDeleteProperty(dpy, root, barstateatom);
   XDeleteProperty(dpy, root, paletteatom);
+  XDeleteProperty(dpy, root, dockatom);
 }
 
 void cleanupmon(Monitor *mon) {
@@ -1668,6 +1672,15 @@ void clientmessage(XEvent *e) {
         Arg arg = { .ui = mask };
         if (selmon != m) { unfocus(selmon->sel, 1); selmon = m; focus(NULL); }
         view(&arg);
+      }
+    } else if (cme->data.l[0] == DWM_DOCK_FOCUS_COMMAND && m) {
+      Client *target = wintoclient((Window)(uint32_t)cme->data.l[1]);
+      /* Reject stale or hidden windows, cross-monitor targets, and attempts to
+       * bypass dwm's fullscreen focus lock. No arbitrary X window is focused. */
+      if (target && dock_focus_allowed(target->mon == m, ISVISIBLE(target),
+          lockfullscreen && m->sel && m->sel->isfullscreen, m->sel == target)) {
+        if (selmon != m) { unfocus(selmon->sel, 1); selmon = m; }
+        focus(target); restack(m);
       }
     } else if (cme->data.l[0] == DWM_BAR_PALETTE_COMMAND) {
       long action = cme->data.l[1];
@@ -2454,9 +2467,10 @@ void propertynotify(XEvent *e) {
     }
     if (ev->atom == XA_WM_NAME || ev->atom == netatom[NetWMName]) {
       updatetitle(c);
-      if (c == c->mon->sel)
-        publishbar();
+      publishbar();
     }
+    if (ev->atom == XA_WM_CLASS)
+      publishdock(); /* class changes can change the dock's generic icon */
     if (ev->atom == netatom[NetWMWindowType])
       updatewindowtype(c);
   }
@@ -2942,6 +2956,7 @@ void setup(void) {
   barstateatom = XInternAtom(dpy, "_DWM_BAR_STATE", False);
   barcommandatom = XInternAtom(dpy, "_DWM_BAR_COMMAND", False);
   paletteatom = XInternAtom(dpy, DWM_PALETTE_PROPERTY, False);
+  dockatom = XInternAtom(dpy, DWM_DOCK_PROPERTY, False);
   utf8string = XInternAtom(dpy, "UTF8_STRING", False);
   wmatom[WMProtocols] = XInternAtom(dpy, "WM_PROTOCOLS", False);
   wmatom[WMDelete] = XInternAtom(dpy, "WM_DELETE_WINDOW", False);

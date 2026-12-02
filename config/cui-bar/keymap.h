@@ -56,21 +56,25 @@ static int keymap_parse(KeymapData *out, const unsigned char *data, size_t lengt
 done:
     free(copy); free(next); return ok;
 }
-static void keymap_read(Bar *b) {
-    Atom type, prop, utf8; int format; unsigned long count, left; unsigned char *data = NULL;
-    Window wm = None; KeymapData *map = &b->keymap;
-    memset(map, 0, sizeof *map);
+/* Verify both EWMH manager-check links before trusting properties left by a WM. */
+static Window bar_wm_owner(Bar *b) {
+    Atom type; int format; unsigned long count, left; unsigned char *data = NULL;
+    Window wm = None;
     if (XGetWindowProperty(b->dpy, b->root, b->wm_atom, 0, 1, False, XA_WINDOW, &type, &format, &count, &left, &data) == Success &&
         data && type == XA_WINDOW && format == 32 && count == 1 && !left) wm = ((Window *)data)[0];
     if (data) XFree(data);
     data = NULL;
-    if (wm == None) return;
+    if (wm == None) return None;
     if (XGetWindowProperty(b->dpy, wm, b->wm_atom, 0, 1, False, XA_WINDOW, &type, &format, &count, &left, &data) != Success ||
-        !data || type != XA_WINDOW || format != 32 || count != 1 || left || ((Window *)data)[0] != wm) {
-        if (data) XFree(data);
-        return;
-    }
-    XFree(data); data = NULL;
+        !data || type != XA_WINDOW || format != 32 || count != 1 || left || ((Window *)data)[0] != wm) wm = None;
+    if (data) XFree(data);
+    return wm;
+}
+static void keymap_read(Bar *b) {
+    Atom type, prop, utf8; int format; unsigned long count, left; unsigned char *data = NULL;
+    Window wm; KeymapData *map = &b->keymap;
+    memset(map, 0, sizeof *map);
+    wm = bar_wm_owner(b); if (wm == None) return;
     prop = XInternAtom(b->dpy, DWM_KEYMAP_PROPERTY, True); utf8 = XInternAtom(b->dpy, "UTF8_STRING", True);
     if (prop != None && utf8 != None &&
         XGetWindowProperty(b->dpy, wm, prop, 0, DWM_KEYMAP_MAX_BYTES / 4, False, utf8, &type, &format, &count, &left, &data) == Success &&
