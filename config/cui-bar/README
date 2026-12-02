@@ -119,7 +119,7 @@ rail instead. Icons are generic class-based symbols, not installed application
 icons. Control popups and the dock use CUI's dark theme and proportional fonts. An older or missing dwm shows an unavailable message in the window list;
 snapshots above 128 windows report truncation. Click volume, network or
 Bluetooth to open the bar's integrated CUI control popup on that monitor. Hover
-the clock for a dot-matrix time display and calendar preview; click it to open
+the dot-matrix clock for a larger display and calendar preview; click it to open
 the interactive CUI month calendar with previous, next and today controls. No calendar-event source is
 connected yet.
 CPU, memory and battery hovers use CUI radial gauges, with battery charge

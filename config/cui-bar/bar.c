@@ -47,7 +47,8 @@
 #define PAD 8
 #define BUTTON_WIDTH 92
 #define NET_WIDTH(width) ((width) >= 850 ? 166 : 106)
-#define RIGHT_MODULES(width) (372 + NET_WIDTH(width) - 62)
+#define RIGHT_MODULES(width) (392 + NET_WIDTH(width) - 62)
+#define CLOCK_CELL_WIDTH 84
 #define TRAY_PAD 8
 #define XEMBED_EMBEDDED_NOTIFY 0
 #define XEMBED_WINDOW_ACTIVATE 1
@@ -89,7 +90,7 @@ typedef struct {
     TrayIcon icons[MAX_ICONS];
     int count, tray_width;
     cui_sw_renderer *renderer;
-    cui_ctx *ui;
+    cui_ctx *ui, *clock_ui;
     Window popup, popup_previous_focus; int popup_previous_revert;
     int popup_width, popup_height, popup_page, popup_dirty, popup_calendar, popup_notifications, popup_user, popup_keymap, popup_dock, popup_monitor;
     cui_date calendar_month, calendar_selected;
@@ -1073,7 +1074,7 @@ typedef struct { int stats, tags, audio, dashboard, network, network_width, blue
 static Layout layout(const Bar *b) {
     Layout l; int right = b->width - PAD;
     l.lock = right - 28; right = l.lock - 4;
-    l.clock = right - 64; right = l.clock - 4;
+    l.clock = right - CLOCK_CELL_WIDTH; right = l.clock - 4;
     l.language = right - 34; right = l.language - 4;
     l.bluetooth = right - 54; right = l.bluetooth - 4;
     l.network_width = NET_WIDTH(b->width);
@@ -1267,7 +1268,7 @@ static int hover_kind(const Bar *b, int x) {
     if (x >= l.audio && x < l.audio + 62) return TIP_SOUND;
     if (x >= l.network && x < l.network + l.network_width) return TIP_NETWORK;
     if (x >= l.bluetooth && x < l.bluetooth + 54) return TIP_BT;
-    if (x >= l.clock && x < l.clock + 64) return TIP_CLOCK;
+    if (x >= l.clock && x < l.clock + CLOCK_CELL_WIDTH) return TIP_CLOCK;
     if (x >= l.language && x < l.language + 34) return TIP_LANGUAGE;
     if (x >= l.lock && x < l.lock + 28) return TIP_LOCK;
     return TIP_NONE;
@@ -1463,6 +1464,29 @@ static void hover_panel(Bar *b, int index, int x) {
     use_panel(b, 0);
 }
 #include "desktop_dock.h"
+#define DOT_CLOCK_WIDTH 62
+#define DOT_CLOCK_HEIGHT 14
+static void clock_dot_frame(cui_ctx *ui, const char *clock) {
+    cui_begin_frame(ui, 1.0f/60);
+    cui_dot_display(ui, clock, .pitch = 2.0f, .width = CUI_FILL, .color = CUI_RGB(0xe9eff6));
+    cui_end_frame(ui);
+}
+static void draw_bar_clock(Bar *b) {
+    XImage *image; Layout l;
+    if (!b->clock_ui) return;
+    l = layout(b);
+    if (l.clock + 20 < 0 || l.clock + 20 + DOT_CLOCK_WIDTH > b->width) return;
+    image = XCreateImage(b->dpy, DefaultVisual(b->dpy,b->screen), DefaultDepth(b->dpy,b->screen), ZPixmap, 0, NULL, DOT_CLOCK_WIDTH, DOT_CLOCK_HEIGHT, 32, 0);
+    if (!image) return;
+    if (image->bits_per_pixel != 32 || image->byte_order != LSBFirst || image->red_mask != 0xff0000 || image->green_mask != 0xff00 || image->blue_mask != 0xff) { XDestroyImage(image); return; }
+    image->data = calloc((size_t)image->bytes_per_line, DOT_CLOCK_HEIGHT);
+    if (!image->data) { XDestroyImage(image); return; }
+    cui_set_viewport(b->clock_ui, DOT_CLOCK_WIDTH, DOT_CLOCK_HEIGHT, 1);
+    clock_dot_frame(b->clock_ui,b->clock);
+    cui_sw_render(b->renderer,cui_get_draw_data(b->clock_ui),image->data,DOT_CLOCK_WIDTH,DOT_CLOCK_HEIGHT,image->bytes_per_line,CUI_SW_BGRA);
+    XPutImage(b->dpy,b->win,b->gc,image,0,0,l.clock+20,7,DOT_CLOCK_WIDTH,DOT_CLOCK_HEIGHT);
+    XDestroyImage(image);
+}
 static int draw(Bar *b) {
     XImage *image = XCreateImage(b->dpy, DefaultVisual(b->dpy, b->screen), DefaultDepth(b->dpy, b->screen),
                                  ZPixmap, 0, NULL, b->width, HEIGHT, 32, 0);
@@ -1477,7 +1501,7 @@ static int draw(Bar *b) {
     cui_end_frame(b->ui);
     cui_sw_render(b->renderer, cui_get_draw_data(b->ui), image->data, b->width, HEIGHT, image->bytes_per_line, CUI_SW_BGRA);
     XPutImage(b->dpy, b->win, b->gc, image, 0, 0, 0, 0, b->width, HEIGHT);
-    XDestroyImage(image); XFlush(b->dpy); return 1;
+    XDestroyImage(image); draw_bar_clock(b); XFlush(b->dpy); return 1;
 }
 static void clicked(Bar *b, XButtonEvent *e) {
     Layout l = layout(b); int x = e->x;
@@ -1521,7 +1545,7 @@ static void clicked(Bar *b, XButtonEvent *e) {
         else if (e->button == Button3 && b->snapshot.bluetooth_available)
             audio_action(b, b->snapshot.bluetooth_enabled ? ACT_BT_OFF : ACT_BT_ON, 0);
     }
-    else if (x >= l.clock && x < l.clock + 64 && e->button == Button1) open_popup(b, 4);
+    else if (x >= l.clock && x < l.clock + CLOCK_CELL_WIDTH && e->button == Button1) open_popup(b, 4);
     else if (x >= l.lock) {
         if (e->button == Button1) {
             static const char *const command[] = {"mel", NULL};
@@ -1564,6 +1588,8 @@ int main(void) {
     iface = cui_sw_iface(b.renderer);
     b.ui = cui_create(&(cui_ctx_desc){ .renderer = iface, .theme = CUI_THEME_DARK });
     if (!b.ui) { fprintf(stderr, "cui-bar: CUI initialization failed\n"); result = 1; goto cleanup; }
+    b.clock_ui = cui_create(&(cui_ctx_desc){ .renderer = iface, .theme = CUI_THEME_DARK });
+    if (b.clock_ui) cui_theme_get(b.clock_ui)->colors[CUI_TOKEN_BACKGROUND] = CUI_RGB(0x121417);
     {
         const char *font = getenv("CUI_BAR_FONT");
         if (font && *font) {
@@ -1744,6 +1770,7 @@ cleanup:
     }
     if (b.ui && b.album_texture) cui_image_destroy(b.ui, b.album_texture);
     for (i = 0; i < b.panel_count; i++) { desktop_dock_destroy(&b, &b.panels[i]); if (b.panels[i].win) XDestroyWindow(b.dpy, b.panels[i].win); }
+    if (b.clock_ui) cui_destroy(b.clock_ui);
     if (b.ui) cui_destroy(b.ui);
     if (b.renderer) cui_sw_destroy(b.renderer);
     if (b.gc) XFreeGC(b.dpy, b.gc);

@@ -34,6 +34,9 @@ int main(void) {
             assert(stats_x - 5 >= l.tags + b.tag_count * 28);
             assert(stats_x + 290 <= l.tray);
         }
+        assert(l.clock + 20 + DOT_CLOCK_WIDTH <= l.clock + CLOCK_CELL_WIDTH);
+        assert(l.clock + CLOCK_CELL_WIDTH <= l.lock);
+        assert(hover_kind(&b, l.clock + CLOCK_CELL_WIDTH - 1) == TIP_CLOCK);
         assert(l.lock + 28 <= b.width - PAD);
         if (l.island_width) {
             assert(l.island >= l.tags + b.tag_count * 28 + 8);
