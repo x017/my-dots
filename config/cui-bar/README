@@ -117,7 +117,10 @@ install brightnessctl and grant the desktop user backlight access (for example
 through your distribution's udev or logind configuration). No device or missing
 brightnessctl is shown as unavailable; permission errors are shown after an
 attempt. Adjustments are deferred while the worker is busy and never set zero.
-External monitors without a kernel backlight device are not supported. The Wi-Fi and Bluetooth pages use the
+External monitors without a kernel backlight device are not supported. The
+Display page includes a read-only CUI board of the active xrandr monitor
+layout: double-click a monitor to select it, drag empty space to pan, or scroll
+to zoom. Use the arrangement controls below the board to actually make changes. The Wi-Fi and Bluetooth pages use the
 same tiles for radio power, with compact network and device rows that show
 connection status and a Connect/Disconnect button. Choose Details (the chevron
 on narrow windows) for Wi-Fi passwords or Bluetooth pairing; hover that control

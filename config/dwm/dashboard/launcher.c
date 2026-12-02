@@ -20,6 +20,7 @@
 #include "ui_fonts.h"
 #include "launcher_exec.h"
 #include "launcher_apps.h"
+#include "launcher_actions.h"
 
 static const char *launcher_icon(const char *group) {
     if (!strcmp(group, "Development")) return CUI_ICON_CODE;
@@ -74,9 +75,11 @@ int main(void) {
     cui_ctx *ui;
     struct launcher_shape shape;
     LauncherAppList apps;
+    LauncherAction actions[LAUNCHER_MAX_ACTIONS];
+    LauncherCapabilities caps; Display *display;
     cui_command *commands = NULL;
     bool open = true;
-    int i;
+    int i, action_count, command_count, chosen_action = 0;
 
     signal(SIGPIPE, SIG_IGN);
     app = cui_app_create(&(cui_app_desc){ .title = "Dwm Launcher", .width = 660, .height = 520,
@@ -88,8 +91,12 @@ int main(void) {
     launcher_theme(ui);
     ui_fonts_setup(ui);
     launcher_apps_read(&apps);
-    if (apps.count) {
-        commands = calloc((size_t)apps.count, sizeof *commands);
+    display = XOpenDisplay(NULL); caps = launcher_capabilities(display);
+    if (display) XCloseDisplay(display);
+    action_count = launcher_actions(caps, actions);
+    command_count = apps.count + action_count;
+    if (command_count) {
+        commands = calloc((size_t)command_count, sizeof *commands);
         if (!commands) { fprintf(stderr, "dwm-launcher: out of memory\n"); launcher_shape_close(&shape); cui_app_destroy(app); return 1; }
     }
     for (i = 0; i < apps.count; i++) {
@@ -97,6 +104,11 @@ int main(void) {
         commands[i].icon = launcher_icon(apps.items[i].group);
         commands[i].group = apps.items[i].group;
         commands[i].shortcut = apps.items[i].binary[0] ? apps.items[i].binary : NULL;
+    }
+    for (i = 0; i < action_count; i++) {
+        commands[apps.count + i].title = actions[i].title;
+        commands[apps.count + i].icon = CUI_ICON_SETTINGS;
+        commands[apps.count + i].group = "Desktop actions";
     }
     while (cui_app_frame(app)) {
         int chosen;
@@ -106,12 +118,17 @@ int main(void) {
         cui_column(ui, .width = CUI_FILL, .height = CUI_FILL) {
             cui_spacer(ui);
         }
-        chosen = cui_command_palette(ui, &open, commands, apps.count);
+        chosen = cui_command_palette(ui, &open, commands, command_count);
         if (chosen >= 0 && chosen < apps.count) { launcher_spawn(&apps.items[chosen]); cui_app_quit(app); }
-        else if (!open) cui_app_quit(app);
+        else if (chosen >= apps.count && chosen < command_count) {
+            chosen_action = actions[chosen - apps.count].action; cui_app_quit(app);
+        } else if (!open) cui_app_quit(app);
     }
     free(commands);
     launcher_shape_close(&shape);
     cui_app_destroy(app);
+    /* Close the launcher first so actions target the previously focused desktop. */
+    if (chosen_action && !launcher_send_action(chosen_action))
+        fprintf(stderr, "dwm-launcher: desktop action unavailable (dwm may have exited)\n");
     return 0;
 }

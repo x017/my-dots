@@ -52,6 +52,7 @@
 #endif /* XINERAMA */
 #include <X11/Xft/Xft.h>
 
+#include "palette_protocol.h"
 #include "drw.h"
 #include "util.h"
 #include "lock_screen.h"
@@ -293,7 +294,7 @@ static int sw, sh; /* X display screen geometry width, height */
 static int bh;     /* bar height */
 static int (*xerrorxlib)(Display *, XErrorEvent *);
 static unsigned int numlockmask = 0;
-static Atom xkbrules, barstateatom, barcommandatom;
+static Atom xkbrules, barstateatom, barcommandatom, paletteatom;
 static void publishbar(void);
 static void (*handler[LASTEvent])(XEvent *) = {
     [ButtonPress] = buttonpress,
@@ -1638,6 +1639,7 @@ void cleanup(void) {
   XSetInputFocus(dpy, PointerRoot, RevertToPointerRoot, CurrentTime);
   XDeleteProperty(dpy, root, netatom[NetActiveWindow]);
   XDeleteProperty(dpy, root, barstateatom);
+  XDeleteProperty(dpy, root, paletteatom);
 }
 
 void cleanupmon(Monitor *mon) {
@@ -1665,6 +1667,28 @@ void clientmessage(XEvent *e) {
         Arg arg = { .ui = mask };
         if (selmon != m) { unfocus(selmon->sel, 1); selmon = m; focus(NULL); }
         view(&arg);
+      }
+    } else if (cme->data.l[0] == DWM_BAR_PALETTE_COMMAND) {
+      long action = cme->data.l[1];
+      Arg arg = {0};
+      int has_cui = 0;
+#ifdef DWM_CUI
+      has_cui = 1;
+#endif
+      /* Fixed allowlist only. Never evaluate a command string from X11. */
+      if (!palette_action_valid(action, LENGTH(tags), has_cui)) return;
+      if (action >= PALETTE_VIEW_BASE && action < PALETTE_VIEW_BASE + (long)LENGTH(tags)) {
+        arg.ui = 1u << (action - PALETTE_VIEW_BASE); view(&arg);
+      } else switch (action) {
+        case PALETTE_NATIVE_DASHBOARD: dashboardnative(&arg); break;
+#ifdef DWM_CUI
+        case PALETTE_CUI_DASHBOARD: dashboardcui(&arg); break;
+#endif
+        case PALETTE_WALLPAPER: wallpaperswitcher(&arg); break;
+        case PALETTE_DISPLAY: displaymodeswitcher(&arg); break;
+        case PALETTE_LOCK: arg.v = lockcmd; lockscreen(&arg); break;
+        case PALETTE_POWER: arg.v = powercmd; spawn(&arg); break;
+        default: break;
       }
     } else if (cme->data.l[0] == 2 && m) {
       XWindowAttributes a;
@@ -2916,6 +2940,7 @@ void setup(void) {
   xkbrules = XInternAtom(dpy, "_XKB_RULES_NAMES", False);
   barstateatom = XInternAtom(dpy, "_DWM_BAR_STATE", False);
   barcommandatom = XInternAtom(dpy, "_DWM_BAR_COMMAND", False);
+  paletteatom = XInternAtom(dpy, DWM_PALETTE_PROPERTY, False);
   utf8string = XInternAtom(dpy, "UTF8_STRING", False);
   wmatom[WMProtocols] = XInternAtom(dpy, "WM_PROTOCOLS", False);
   wmatom[WMDelete] = XInternAtom(dpy, "WM_DELETE_WINDOW", False);
@@ -2953,6 +2978,13 @@ void setup(void) {
   XChangeProperty(dpy, root, netatom[NetSupported], XA_ATOM, 32,
                   PropModeReplace, (unsigned char *)netatom, NetLast);
   XDeleteProperty(dpy, root, netatom[NetClientList]);
+  {
+    unsigned long palette[] = { DWM_PALETTE_VERSION, 0, LENGTH(tags) };
+#ifdef DWM_CUI
+    palette[1] |= DWM_PALETTE_CUI;
+#endif
+    XChangeProperty(dpy, root, paletteatom, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)palette, 3);
+  }
   /* select events */
   wa.cursor = cursor[CurNormal]->cursor;
   wa.event_mask = SubstructureRedirectMask | SubstructureNotifyMask |

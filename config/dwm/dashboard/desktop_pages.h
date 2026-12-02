@@ -2,8 +2,6 @@
  * settings. Shared by the optional CUI dashboard and the bar's popup. */
 #include <limits.h>
 
-typedef struct { const DesktopState *d; int selected; } DisplayMap;
-
 /* One rectangle per connected output, scaled to fit, positioned exactly as
  * xrandr reports them. An output that is switched off has no geometry. */
 static int display_map_bounds(const DesktopState *d, int *minx, int *miny, int *maxx, int *maxy) {
@@ -44,36 +42,47 @@ static cui_rect display_map_rect(const DesktopState *d, cui_rect area, int i) {
     return r;
 }
 
-static void display_map_paint(cui_ctx *ui, cui_rect area, void *user) {
-    const DisplayMap *map = (const DisplayMap *)user;
-    int i, off = 0;
-    cui_draw_rect(ui, area, CUI_CORNERS(10), CUI_RGB(0x0e1013));
-    for (i = 0; i < map->d->output_count; i++) {
-        const DisplayOutput *o = &map->d->outputs[i];
-        cui_rect r = display_map_rect(map->d, area, i);
-        int selected = i == map->selected;
-        if (r.w <= 0) {
-            /* Switched-off monitors get a strip along the bottom of the map. */
-            cui_rect s = { area.x + 8 + off * 96, area.y + area.h - 20, 88, 14 };
-            cui_draw_rect_border(ui, s, CUI_CORNERS(4), CUI_RGB(0x121417),
-                                 selected ? CUI_RGB(0x7fa8c9) : CUI_RGB(0x2d3035), selected ? 2 : 1);
-            cui_draw_text(ui, CUI_FONT_MONO, 9, (cui_vec2){ s.x + 6, s.y + 2 },
-                          selected ? CUI_RGB(0xe9eff6) : CUI_RGB(0x8a949e), o->name, -1);
-            off++;
-            continue;
+/* Stable IDs prevent a queued board activation from targeting a different
+ * monitor if xrandr changes the order of outputs between frames. */
+static int display_board_id(const char *name) {
+    unsigned int hash = 2166136261u;
+    const unsigned char *p = (const unsigned char *)name;
+    while (*p) { hash ^= *p++; hash *= 16777619u; }
+    return (int)(hash & 0x7fffffffu) + ((hash & 0x7fffffffu) == 0);
+}
+
+/* Read-only CUI board mirrors xrandr geometry. The actual arrange controls
+ * below are explicit; dragging this board only pans the view. */
+static void display_board(cui_ctx *ui, UIState *state, const DesktopState *d, int selected) {
+    cui_rect viewport = cui_get_rect(ui, cui_make_id(ui, "display-board"));
+    float width = viewport.w > 40 ? viewport.w : 240;
+    cui_rect area = { 0, 0, width, 184 };
+    int i, activated;
+    if (cui_board_begin(ui, "display-board", &state->display_board_view,
+                        .width = CUI_FILL, .height = CUI_PX(184), .read_only = true, .no_connect = true)) {
+        while (cui_board_activated(ui, &activated, NULL, NULL)) {
+            int found = -1;
+            for (i = 0; i < d->output_count; i++) {
+                if (d->outputs[i].active && display_board_id(d->outputs[i].name) == activated) {
+                    if (found >= 0) { found = -1; break; } /* ambiguous hash: ignore */
+                    found = i;
+                }
+            }
+            if (found >= 0) copystr(state->display_output, sizeof state->display_output, d->outputs[found].name);
         }
-        cui_draw_rect_border(ui, r, CUI_CORNERS(5),
-                             selected ? CUI_RGB(0x24313d) : CUI_RGB(0x181a1e),
-                             selected ? CUI_RGB(0x7fa8c9) : CUI_RGB(0x2d3035), selected ? 2 : 1);
-        cui_draw_text(ui, CUI_FONT_MONO, 10, (cui_vec2){ r.x + 7, r.y + 5 },
-                      selected ? CUI_RGB(0xe9eff6) : CUI_RGB(0xadbac7), o->name, -1);
-        if (o->primary)
-            cui_draw_text(ui, CUI_FONT_MONO, 9, (cui_vec2){ r.x + 7, r.y + 18 }, CUI_RGB(0x7fa8c9), "PRIMARY", -1);
-        if (strcmp(o->rotation, "normal"))
-            cui_draw_text(ui, CUI_FONT_MONO, 9, (cui_vec2){ r.x + 7, r.y + 30 }, CUI_RGB(0x8a949e), o->rotation, -1);
+        for (i = 0; i < d->output_count; i++) {
+            const DisplayOutput *o = &d->outputs[i];
+            cui_rect rect = display_map_rect(d, area, i);
+            if (rect.w <= 0 || rect.h <= 0) continue;
+            cui_board_item(ui, display_board_id(o->name), &rect, .locked = true,
+                           .border = i == selected ? CUI_COLOR_INFO : CUI_COLOR_BORDER,
+                           .border_width = i == selected ? 2 : 1, .pad = 5) {
+                cui_text(ui, o->name, .width = CUI_FILL, .size = 10, .nowrap = true);
+                if (o->primary) cui_text(ui, "Primary", .size = 9, .color = CUI_COLOR_TEXT_SECONDARY);
+            }
+        }
+        cui_board_end(ui);
     }
-    cui_draw_text(ui, CUI_FONT_MONO, 9, (cui_vec2){ area.x + 8, area.y + area.h - 15 },
-                  CUI_RGB(0x8a949e), "click a monitor to manage it", -1);
 }
 
 static void display_page(cui_ctx *ui, UIState *state, const DesktopState *d, bool busy) {
@@ -105,16 +114,8 @@ static void display_page(cui_ctx *ui, UIState *state, const DesktopState *d, boo
         cui_text(ui, "Displays", .font = CUI_FONT_MEDIUM, .size = 16);
         cui_secondary(ui, d->xrandr_available ? "The map shows how the monitors are arranged." : "xrandr is unavailable.");
         if (mapped) {
-            DisplayMap map = { d, selected };
-            cui_canvas_result res = cui_canvas(ui, "display-map", CUI_FILL, CUI_PX(190), display_map_paint, &map, sizeof map);
-            /* cui_canvas reports the mouse relative to its own rectangle. */
-            if (res.clicked) for (i = 0; i < d->output_count; i++) {
-                cui_rect r = display_map_rect(d, res.rect, i);
-                if (r.w > 0 && res.mouse.x >= r.x - res.rect.x && res.mouse.x <= r.x - res.rect.x + r.w &&
-                    res.mouse.y >= r.y - res.rect.y && res.mouse.y <= r.y - res.rect.y + r.h) {
-                    copystr(state->display_output, sizeof state->display_output, d->outputs[i].name); break;
-                }
-            }
+            cui_secondary(ui, "Double-click a monitor, or press Enter on it, to select. Drag empty space to pan; scroll to zoom.");
+            display_board(ui, state, d, selected);
         } else if (d->output_count == 1 && cur) {
             cui_secondary(ui, "One monitor connected; arrangement needs a second one.");
         }

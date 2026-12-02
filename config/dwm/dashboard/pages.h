@@ -4,6 +4,7 @@ typedef struct {
     char display_output[128], display_target[128];
     float volume, brightness;
     char brightness_device[128];
+    cui_node_view display_board_view;
     int page, initialized_volume, volume_pending, display_layout, display_scale;
     int initialized_brightness, brightness_pending;
     bool wifi_scanning, bluetooth_scanning;
