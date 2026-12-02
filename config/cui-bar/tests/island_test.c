@@ -32,7 +32,7 @@ int main(void) {
     snprintf(logpath, sizeof logpath, "%s/action", dir);
     snprintf(action_script, sizeof action_script, "#!/bin/sh\ncase \"$1\" in status) echo Playing;; metadata) printf 'Artist\\tTrack\\tfile:///tmp/cover.png\\t180000000\\t45000000\\tspotify\\t/track/1\\tNone\\tfalse\\n';; --player) printf '%%s %%s %%s %%s' \"$1\" \"$2\" \"$3\" \"$4\" > '%s';; *) printf '%%s' \"$1\" > '%s';; esac\n", logpath, logpath);
     script(dir, "playerctl", action_script);
-    snprintf(action_script, sizeof action_script, "#!/bin/sh\ncase \"$1\" in count) printf 'Waiting: 0\\nCurrently displayed: 0\\nHistory: 0\\n';; history-rm) printf '%%s %%s' \"$1\" \"$2\" > '%s';; esac\n", logpath);
+    snprintf(action_script, sizeof action_script, "#!/bin/sh\ncase \"$1\" in count) printf 'Waiting: 0\\nCurrently displayed: 0\\nHistory: 0\\n';; history-rm) printf '%%s %%s' \"$1\" \"$2\" > '%s';; close-all|history-clear) printf '%%s\\n' \"$1\" >> '%s';; esac\n", logpath, logpath);
     script(dir, "dunstctl", action_script);
     {
         int pair[2]; IslandRequest action = {ISLAND_NEXT, 0}; pid_t child; struct pollfd poller; FILE *log; char value[32] = {0};
@@ -64,6 +64,13 @@ int main(void) {
         assert(poll(&poller, 1, 5000) == 1 && recv(pair[0], &f, sizeof f, 0) == sizeof f);
         memset(value, 0, sizeof value); log = fopen(logpath, "r"); assert(log);
         assert(fgets(value, sizeof value, log)); fclose(log); assert(!strcmp(value, "history-rm 42"));
+        unlink(logpath); action = (IslandRequest){.action = ISLAND_CLEAR_ALL};
+        assert(send(pair[0], &action, sizeof action, 0) == sizeof action);
+        assert(poll(&poller, 1, 5000) == 1 && recv(pair[0], &f, sizeof f, 0) == sizeof f);
+        log = fopen(logpath, "r"); assert(log);
+        memset(value, 0, sizeof value); assert(fgets(value, sizeof value, log)); assert(!strcmp(value, "close-all\n"));
+        memset(value, 0, sizeof value); assert(fgets(value, sizeof value, log)); assert(!strcmp(value, "history-clear\n"));
+        fclose(log);
         close(pair[0]); assert(waitpid(child, NULL, 0) == child); unlink(logpath);
     }
     assert(!setenv("PATH", "/nonexistent", 1)); island_sample(&f);

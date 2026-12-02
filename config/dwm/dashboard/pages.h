@@ -102,7 +102,7 @@ static void dashboard_home(cui_ctx *ui, UIState *state, const Snapshot *s, const
 
 /* Flat, borderless device rows keep the lists compact and make state legible
  * without relying on colour alone. Each row's Details button remains a normal
- * keyboard-focusable CUI control; expanded actions stay beside the device. */
+ * keyboard-focusable CUI control, with connection actions on the row. */
 static void device_icon(cui_ctx *ui, const char *icon, bool active) {
     cui_box(ui, .width = CUI_PX(38), .height = CUI_PX(38), .dir = CUI_STACK,
             .align = CUI_ALIGN_CENTER, .justify = CUI_JUSTIFY_CENTER,
@@ -111,9 +111,11 @@ static void device_icon(cui_ctx *ui, const char *icon, bool active) {
                  .color = active ? CUI_RGB(0x91b9d5) : CUI_RGB(0x8a949e));
     }
 }
-static bool device_header(cui_ctx *ui, const char *icon, const char *name,
-                          const char *detail, bool active, bool selected, bool busy) {
-    bool clicked = false, compact = cui_viewport_size(ui).x < 460;
+enum { DEVICE_DETAILS = 1, DEVICE_CONNECTION = 2 };
+static int device_header(cui_ctx *ui, const char *icon, const char *name,
+                         const char *detail, bool active, bool selected, bool busy,
+                         bool connected, bool connection_disabled) {
+    int clicked = 0; bool compact = cui_viewport_size(ui).x < 620;
     char tooltip[256];
     snprintf(tooltip, sizeof tooltip, "%s: %s", selected ? "Close" : "Details", name && name[0] ? name : "Unnamed device");
     cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 10) {
@@ -124,19 +126,22 @@ static bool device_header(cui_ctx *ui, const char *icon, const char *name,
             cui_text(ui, detail, .size = 11, .nowrap = true,
                      .color = active ? CUI_RGB(0x91b9d5) : CUI_COLOR_TEXT_SECONDARY);
         }
+        if (cui_button(ui, connected ? "Disconnect" : "Connect", .size = CUI_SIZE_SM,
+                       .variant = connected ? CUI_BUTTON_GHOST : CUI_BUTTON_PRIMARY, .disabled = connection_disabled))
+            clicked |= DEVICE_CONNECTION;
         if (compact)
-            clicked = cui_button(ui, selected ? "##close" : "##details", .size = CUI_SIZE_SM,
+            clicked |= cui_button(ui, selected ? "##close" : "##details", .size = CUI_SIZE_SM,
                                  .variant = CUI_BUTTON_GHOST, .icon = selected ? CUI_ICON_CHEVRON_UP : CUI_ICON_CHEVRON_DOWN,
-                                 .tooltip = tooltip, .disabled = busy);
+                                 .tooltip = tooltip, .disabled = busy) ? DEVICE_DETAILS : 0;
         else
-            clicked = cui_button(ui, selected ? "Close" : "Details", .size = CUI_SIZE_SM,
+            clicked |= cui_button(ui, selected ? "Close" : "Details", .size = CUI_SIZE_SM,
                                  .variant = CUI_BUTTON_GHOST, .icon_right = selected ? CUI_ICON_CHEVRON_UP : CUI_ICON_CHEVRON_DOWN,
-                                 .tooltip = tooltip, .disabled = busy);
+                                 .tooltip = tooltip, .disabled = busy) ? DEVICE_DETAILS : 0;
     }
     return clicked;
 }
 
-/* Device actions remain next to their selected row. */
+/* Connection actions are always visible; details retain less common controls. */
 static void wifi_page(cui_ctx *ui, UIState *state, const Snapshot *s, bool busy) {
     int i; bool enabled = s->wifi_enabled;
     cui_card(ui, .width = CUI_FILL, .pad = 16, .gap = 12) {
@@ -154,7 +159,7 @@ static void wifi_page(cui_ctx *ui, UIState *state, const Snapshot *s, bool busy)
     cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER) {
         cui_column(ui, .width = CUI_FILL, .gap = 3) {
             cui_text(ui, "Available networks", .font = CUI_FONT_MEDIUM, .size = 15);
-            cui_secondary(ui, "Select a network to see connection options.");
+            cui_secondary(ui, "Use Details to enter a Wi-Fi password.");
         }
         cui_textf(ui, "%d found", s->networks_count);
     }
@@ -170,10 +175,21 @@ static void wifi_page(cui_ctx *ui, UIState *state, const Snapshot *s, bool busy)
         cui_id_scope(ui, n->mac) {
             cui_box(ui, .width = CUI_FILL, .pad_x = 12, .pad_y = 11, .gap = 10,
                     .radius = 10, .bg = selected ? CUI_RGB(0x1a2026) : CUI_RGB(0x12171b)) {
-                if (device_header(ui, CUI_ICON_WIFI, n->ssid, detail, n->active, selected, busy)) {
+                int action = device_header(ui, CUI_ICON_WIFI, n->ssid, detail, n->active, selected, busy,
+                                           n->active, busy || !s->wifi_available || !enabled || (n->active && !s->wifi_device[0]));
+                if (action & DEVICE_DETAILS) {
                     if (selected) state->selected_wifi[0] = 0;
                     else copystr(state->selected_wifi, sizeof state->selected_wifi, n->mac);
                     wipe(state->password, sizeof state->password);
+                }
+                if (action & DEVICE_CONNECTION) {
+                    if (n->active) request_action(ACT_WIFI_DISCONNECT, s->wifi_device, NULL, 0);
+                    else {
+                        const char *password = secure && selected ? state->password : NULL;
+                        if ((!password || (!strchr(password, '\n') && !strchr(password, '\r'))) &&
+                            request_action(ACT_WIFI_CONNECT, n->mac, password, 0))
+                            wipe(state->password, sizeof state->password);
+                    }
                 }
                 if (selected) {
                     cui_separator(ui);
@@ -184,17 +200,7 @@ static void wifi_page(cui_ctx *ui, UIState *state, const Snapshot *s, bool busy)
                                   .label = "Password", .password = true, .placeholder = "Optional for saved networks", .disabled = busy);
                         cui_secondary(ui, "WPA personal · For enterprise networks, use Advanced.");
                     } else if (!secure) cui_secondary(ui, "Open network · no password required.");
-                    if (n->active) {
-                        cui_secondary(ui, "You are connected to this network.");
-                        if (cui_button(ui, "Disconnect", .size = CUI_SIZE_SM, .disabled = busy || !s->wifi_available || !s->wifi_enabled || !s->wifi_device[0]))
-                            request_action(ACT_WIFI_DISCONNECT, s->wifi_device, NULL, 0);
-                    }
-                    if (!n->active && cui_button(ui, "Connect", .variant = CUI_BUTTON_PRIMARY,
-                                                  .disabled = busy || !s->wifi_available || !s->wifi_enabled)) {
-                        if (!strchr(state->password, '\n') && !strchr(state->password, '\r') &&
-                            request_action(ACT_WIFI_CONNECT, n->mac, secure ? state->password : NULL, 0))
-                            wipe(state->password, sizeof state->password);
-                    }
+                    if (n->active) cui_secondary(ui, "You are connected to this network.");
                 }
             }
         }
@@ -230,20 +236,22 @@ static void bluetooth_page(cui_ctx *ui, UIState *state, const Snapshot *s, bool 
         cui_id_scope(ui, d->mac) {
             cui_box(ui, .width = CUI_FILL, .pad_x = 12, .pad_y = 11, .gap = 10,
                     .radius = 10, .bg = selected ? CUI_RGB(0x1a2026) : CUI_RGB(0x12171b)) {
-                if (device_header(ui, CUI_ICON_LINK, d->name, detail,
-                                  s->connected_known && d->connected, selected, busy)) {
+                bool connected = s->connected_known && d->connected;
+                int action = device_header(ui, CUI_ICON_LINK, d->name, detail, connected, selected, busy,
+                                           connected, busy || !s->bluetooth_available || !enabled);
+                if (action & DEVICE_DETAILS) {
                     if (selected) state->selected_bt[0] = 0;
                     else copystr(state->selected_bt, sizeof state->selected_bt, d->mac);
                 }
+                if (action & DEVICE_CONNECTION)
+                    request_action(connected ? ACT_BT_DISCONNECT : ACT_BT_CONNECT, d->mac, NULL, 0);
                 if (selected) {
                     cui_separator(ui);
                     cui_text(ui, d->mac, .font = CUI_FONT_MONO, .size = 11, .color = CUI_COLOR_TEXT_SECONDARY);
                     cui_row(ui, .gap = 8, .wrap = true) {
                         if (cui_button(ui, "Pair", .size = CUI_SIZE_SM, .disabled = busy || !s->bluetooth_available || !enabled || (s->paired_known && d->paired)))
                             request_action(ACT_BT_PAIR, d->mac, NULL, 0);
-                        if (cui_button(ui, "Connect", .size = CUI_SIZE_SM, .variant = CUI_BUTTON_PRIMARY, .disabled = busy || !s->bluetooth_available || !enabled || (s->connected_known && d->connected)))
-                            request_action(ACT_BT_CONNECT, d->mac, NULL, 0);
-                        if (cui_button(ui, "Disconnect", .size = CUI_SIZE_SM, .disabled = busy || !s->bluetooth_available || !enabled || (s->connected_known && !d->connected)))
+                        if (!s->connected_known && cui_button(ui, "Disconnect", .size = CUI_SIZE_SM, .disabled = busy || !s->bluetooth_available || !enabled))
                             request_action(ACT_BT_DISCONNECT, d->mac, NULL, 0);
                     }
                     cui_secondary(ui, "Pairing may require a Bluetooth agent and confirmation.");

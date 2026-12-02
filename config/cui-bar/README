@@ -76,7 +76,9 @@ be matched to a history entry by app, summary and body; modified or identical
 messages may not match reliably. Live previews do not provide a dismissal
 button until Dunst reports the entry in history. Each history entry with an ID
 has a Dismiss button that removes it via `dunstctl history-rm` (requires a
-Dunst version that supports this command). The number is displayed/waiting
+Dunst version that supports this command). Clear all closes displayed and
+waiting notifications and clears the entire Dunst history via `dunstctl`. The
+number is displayed/waiting
 notifications when present, otherwise the size of Dunst's history, not an
 unread count. Dunst itself still controls its own popup and history. If Dunst or
 playerctl is missing, the corresponding feature is shown as unavailable. On
@@ -96,8 +98,9 @@ the clock to open its calendar, with previous, next and today controls.
 The popup has an Overview with a volume control, CUI Wi-Fi and Bluetooth
 control tiles, and a display shortcut. The Wi-Fi and Bluetooth pages use the
 same tiles for radio power, with compact network and device rows that show
-connection status. Choose Details (the chevron on narrow windows) to manage
-an item in place; hover that control to see a truncated name. A fixed section sidebar keeps
+connection status and a Connect/Disconnect button. Choose Details (the chevron
+on narrow windows) for Wi-Fi passwords or Bluetooth pairing; hover that control
+to see a truncated name. Saved Wi-Fi networks can connect without a password. A fixed section sidebar keeps
 navigation within reach while the content scrolls; narrow windows use an icon
 toolbar. Escape or Close dismisses the popup. Volume changes made while another
 action runs are retained and sent when the worker becomes free. Right-click

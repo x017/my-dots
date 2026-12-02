@@ -797,9 +797,19 @@ static void notifications_page(cui_ctx *ui, Bar *b) {
     int i;
     cui_scroll(ui, .id = "notifications", .width = CUI_FILL, .height = CUI_FILL, .pad = 14, .gap = 10) {
         cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 8) {
-            cui_column(ui, .width = CUI_FILL, .gap = 3) {
+            cui_column(ui, .width = CUI_GROW(1), .gap = 3) {
                 cui_text(ui, "Notifications", .font = CUI_FONT_MEDIUM, .size = 18);
                 cui_secondary(ui, "Recent history from Dunst");
+            }
+            if (cui_button(ui, "Clear all", .size = CUI_SIZE_SM, .variant = CUI_BUTTON_GHOST,
+                           .disabled = b->island_fd < 0 || !b->island.notifications_available ||
+                                       (!b->island.active_count && !b->island.history_count &&
+                                        !(b->live_seen && b->live_until > island_now())))) {
+                IslandRequest request = {.action = ISLAND_CLEAR_ALL};
+                if (island_send(b, &request)) {
+                    b->live_until = 0;
+                    b->island_notice_until = 0;
+                }
             }
             if (cui_button(ui, "Close", .size = CUI_SIZE_SM, .variant = CUI_BUTTON_GHOST)) b->popup_page = -1;
         }

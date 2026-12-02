@@ -243,8 +243,9 @@ launched from a separate dashboard executable:
   a separate floating X11 window so the window manager remains responsive.
   It uses the same sidebar and overview as the bar dashboard, with CUI control
   tiles for Wi-Fi and Bluetooth power and separate buttons for settings.
-  Network and device rows show connection status, with details and actions
-  expanding in place; hover the details control to see a truncated name.
+  Network and device rows show connection status and a Connect/Disconnect
+  button beside Details. Expand Details for Wi-Fi passwords or Bluetooth pairing;
+  hover the details control to see a truncated name.
   Narrow windows use compact icon navigation.
 
 Both use nmcli (NetworkManager), bluetoothctl (BlueZ), and pactl (PulseAudio

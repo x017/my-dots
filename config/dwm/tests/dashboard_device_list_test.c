@@ -16,7 +16,7 @@ static void frame(cui_ctx *ui, UIState *state, Snapshot *snapshot, bool busy) {
 }
 static cui_rect scoped_rect(cui_ctx *ui, const char *scope, const char *label) {
     cui_id id;
-    if (cui_viewport_size(ui).x < 460) {
+    if (cui_viewport_size(ui).x < 620) {
         if (!strcmp(label, "Details")) label = "##details";
         else if (!strcmp(label, "Close")) label = "##close";
     }
@@ -48,6 +48,8 @@ static void setup(Snapshot *s) {
 static void assert_row_within(cui_ctx *ui, const char *scope, float width) {
     cui_rect r = scoped_rect(ui, scope, "Details");
     assert(r.w > 0 && r.x >= 0 && r.x + r.w <= width + .1f);
+    { cui_rect c = scoped_rect(ui, scope, (!strcmp(scope, "AA:00") || !strcmp(scope, "BB:00")) ? "Disconnect" : "Connect");
+      assert(c.w > 0 && c.x >= 0 && c.x + c.w <= width + .1f && c.x + c.w <= r.x + .1f); }
 }
 int main(void) {
     cui_sw_renderer *r = cui_sw_create();
@@ -59,6 +61,11 @@ int main(void) {
     memset(s.networks[1].ssid, 'W', sizeof s.networks[1].ssid - 1); s.networks[1].ssid[sizeof s.networks[1].ssid - 1] = 0;
     frame(ui, &state, &s, false); frame(ui, &state, &s, false); assert_row_within(ui, "AA:01", 300);
     strcpy(s.networks[1].ssid, "شبکه آزمایشی با نام طولانی شبکه آزمایشی"); frame(ui, &state, &s, false);
+    /* A closed row connects directly, without reusing another network's secret. */
+    strcpy(state.selected_wifi, "AA:00"); strcpy(state.password, "other-network-secret"); frame(ui, &state, &s, false);
+    click(ui, &state, &s, false, "AA:01", "Connect");
+    assert(backend.pending && backend.request.type == ACT_WIFI_CONNECT && !strcmp(backend.request.arg, "AA:01") && !backend.request.password[0]);
+    assert(!state.password[0]); reset_queue(); state.selected_wifi[0] = 0; frame(ui, &state, &s, false);
     click(ui, &state, &s, false, "AA:01", "Details"); assert(!strcmp(state.selected_wifi, "AA:01"));
     strcpy(state.password, "private-password"); frame(ui, &state, &s, false);
     s.wifi_available = 0; frame(ui, &state, &s, false);
@@ -82,7 +89,11 @@ int main(void) {
     assert(backend.pending && backend.request.type == ACT_WIFI_CONNECT && !backend.request.password[0]); reset_queue();
     state.page = 1; frame(ui, &state, &s, false); frame(ui, &state, &s, false);
     assert_row_within(ui, "BB:00", 300); assert_row_within(ui, "BB:01", 300);
-    click(ui, &state, &s, false, "BB:01", "Details"); assert(!strcmp(state.selected_bt, "BB:01"));
+    click(ui, &state, &s, false, "BB:01", "Connect");
+    assert(backend.pending && backend.request.type == ACT_BT_CONNECT && !strcmp(backend.request.arg, "BB:01")); reset_queue();
+    frame(ui, &state, &s, false); click(ui, &state, &s, false, "BB:00", "Disconnect");
+    assert(backend.pending && backend.request.type == ACT_BT_DISCONNECT && !strcmp(backend.request.arg, "BB:00")); reset_queue();
+    frame(ui, &state, &s, false); click(ui, &state, &s, false, "BB:01", "Details"); assert(!strcmp(state.selected_bt, "BB:01"));
     frame(ui, &state, &s, false); click(ui, &state, &s, false, "BB:01", "Pair");
     assert(backend.pending && backend.request.type == ACT_BT_PAIR && !strcmp(backend.request.arg, "BB:01")); reset_queue();
     frame(ui, &state, &s, false); click(ui, &state, &s, false, "BB:01", "Connect");
@@ -95,6 +106,16 @@ int main(void) {
     cui_set_viewport(ui, 600, 1200, 1); state.selected_bt[0] = 0;
     frame(ui, &state, &s, false); frame(ui, &state, &s, false); assert_row_within(ui, "BB:00", 600);
     state.page = 0; state.selected_wifi[0] = 0; frame(ui, &state, &s, false); frame(ui, &state, &s, false); assert_row_within(ui, "AA:01", 600);
+    /* The 490px bar popup includes a sidebar, leaving much less than 490px for rows. */
+    { DesktopState desktop = {0};
+      cui_set_viewport(ui, 490, 1200, 1); state.page = 0; state.selected_wifi[0] = 0;
+      cui_begin_frame(ui, 1.0f / 60); dashboard_shell(ui, &state, &s, &desktop, false); cui_end_frame(ui);
+      cui_begin_frame(ui, 1.0f / 60); dashboard_shell(ui, &state, &s, &desktop, false); cui_end_frame(ui);
+      assert_row_within(ui, "AA:00", 490); assert_row_within(ui, "AA:01", 490);
+      state.page = 1; state.selected_bt[0] = 0;
+      cui_begin_frame(ui, 1.0f / 60); dashboard_shell(ui, &state, &s, &desktop, false); cui_end_frame(ui);
+      cui_begin_frame(ui, 1.0f / 60); dashboard_shell(ui, &state, &s, &desktop, false); cui_end_frame(ui);
+      assert_row_within(ui, "BB:00", 490); assert_row_within(ui, "BB:01", 490); }
     cui_destroy(ui); cui_sw_destroy(r); puts("dashboard network and device list interactions passed");
     return 0;
 }

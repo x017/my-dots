@@ -10,7 +10,7 @@ typedef struct {
     double duration, position; int position_available; char loop[16]; int shuffle;
     IslandNotice notices[ISLAND_NOTICES];
 } IslandFrame;
-enum { ISLAND_PREVIOUS = 1, ISLAND_TOGGLE, ISLAND_NEXT, ISLAND_DISMISS, ISLAND_SEEK, ISLAND_SHUFFLE, ISLAND_LOOP };
+enum { ISLAND_PREVIOUS = 1, ISLAND_TOGGLE, ISLAND_NEXT, ISLAND_DISMISS, ISLAND_SEEK, ISLAND_SHUFFLE, ISLAND_LOOP, ISLAND_CLEAR_ALL };
 typedef struct { int action, id; char player[128], track_id[256], title[192], artist[160]; } IslandRequest;
 
 /* Minimal bounded JSON token tree for busctl's typed variant output. */
@@ -218,6 +218,14 @@ static void island_worker(int fd) {
                 char seconds[32]; char *argv[] = {"playerctl", "--player", request.player, "position", seconds, NULL};
                 snprintf(seconds, sizeof seconds, "%d", request.id);
                 if (run_command(argv, NULL, out, sizeof out, 800)) fprintf(stderr, "cui-bar: player seek failed or is unsupported\n");
+            } else if (request.action == ISLAND_CLEAR_ALL) {
+                /* Closing moves active notices into history, so clear history second. */
+                char *close_all[] = {"dunstctl", "close-all", NULL};
+                char *history_clear[] = {"dunstctl", "history-clear", NULL};
+                if (run_command(close_all, NULL, out, sizeof out, 1200))
+                    fprintf(stderr, "cui-bar: could not close active notifications\n");
+                if (run_command(history_clear, NULL, out, sizeof out, 1200))
+                    fprintf(stderr, "cui-bar: could not clear Dunst history\n");
             } else if (request.action == ISLAND_DISMISS && request.id > 0) {
                 char id[32]; char *argv[] = {"dunstctl", "history-rm", id, NULL};
                 snprintf(id, sizeof id, "%d", request.id);
