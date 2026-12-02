@@ -53,6 +53,16 @@
 #define XEMBED_WINDOW_ACTIVATE 1
 #define XEMBED_MAPPED 1
 
+#include "../dwm/keymap_protocol.h"
+typedef struct {
+    int mouse, category; unsigned int mods, code;
+    char name[96], action[160], combo[192];
+} KeymapEntry;
+typedef struct {
+    KeymapEntry entries[DWM_KEYMAP_MAX_ENTRIES];
+    int available, count; unsigned long total_keys, total_mouse;
+    int diagram_mods; char query[128];
+} KeymapData;
 typedef struct { Window win; int mapped; } TrayIcon;
 typedef struct { Window win; int id, x, y, width, height, mapped, fullscreen; unsigned long active, occupied, urgent; } Panel;
 typedef struct {
@@ -77,8 +87,9 @@ typedef struct {
     cui_sw_renderer *renderer;
     cui_ctx *ui;
     Window popup, popup_previous_focus; int popup_previous_revert;
-    int popup_width, popup_height, popup_page, popup_dirty, popup_calendar, popup_notifications, popup_user, popup_monitor;
+    int popup_width, popup_height, popup_page, popup_dirty, popup_calendar, popup_notifications, popup_user, popup_keymap, popup_monitor;
     cui_date calendar_month, calendar_selected;
+    KeymapData keymap;
     int island_fd, island_initialized, island_live; double island_notice_until; IslandFrame island;
     cui_ctx *popup_ui;
     cui_texture album_texture; char album_url[1024]; int album_fd; unsigned int album_serial;
@@ -90,6 +101,7 @@ typedef struct {
     struct { char path[512]; cui_texture texture; } notice_images[ISLAND_NOTICES];
     Window tooltip; cui_ctx *tooltip_ui; int tooltip_kind, tooltip_panel, tooltip_width, tooltip_height;
 } Bar;
+#include "keymap.h"
 static volatile sig_atomic_t running = 1;
 static void terminate(int sig) { (void)sig; running = 0; }
 /* Icons can disappear between receiving their ID and sending X requests. */
@@ -653,8 +665,8 @@ static int notification_popup_x(const Bar *b, int width);
 static void open_popup(Bar *b, int page) {
     XSetWindowAttributes attr; cui_renderer_iface iface;
     Panel *p = &b->panels[b->current];
-    int max_width = page == 4 ? 360 : page == 6 || page == 7 ? 400 : 490;
-    int max_height = page == 4 ? 340 : page == 6 || page == 7 ? 480 : 650;
+    int max_width = page == 4 ? 360 : page == 6 || page == 7 ? 400 : page == 8 ? 820 : 490;
+    int max_height = page == 4 ? 340 : page == 6 || page == 7 ? 480 : page == 8 ? 700 : 650;
     int width = p->width < max_width ? p->width : max_width;
     int height = p->height - HEIGHT - 12;
     if (height > max_height) height = max_height;
@@ -678,7 +690,8 @@ static void open_popup(Bar *b, int page) {
     b->popup_width = width; b->popup_height = height; b->popup_monitor = p->id;
     b->card_mouse_down = b->card_seek_valid = 0;
     memset(&popup_state, 0, sizeof popup_state); popup_state.page = page == 5 || page == 7 ? 4 : page;
-    popup_bar = b; b->popup_dirty = 1; b->calendar_month = b->calendar_selected = (cui_date){0}; b->popup_calendar = page == 4; b->popup_notifications = page == 6; b->popup_user = page == 7;
+    popup_bar = b; b->popup_dirty = 1; b->calendar_month = b->calendar_selected = (cui_date){0}; b->popup_calendar = page == 4; b->popup_notifications = page == 6; b->popup_user = page == 7; b->popup_keymap = page == 8;
+    if (b->popup_keymap) keymap_read(b);
     XMapRaised(b->dpy, b->popup); XSync(b->dpy, False);
     focus_popup(b);
     cui_input_focus(b->popup_ui, true);
@@ -897,7 +910,7 @@ static void notifications_page(cui_ctx *ui, Bar *b) {
         }
     }
 }
-enum { SESSION_NONE, SESSION_SETTINGS, SESSION_POWER, SESSION_LOCK, SESSION_CLOSE };
+enum { SESSION_NONE, SESSION_SETTINGS, SESSION_POWER, SESSION_LOCK, SESSION_SHORTCUTS, SESSION_CLOSE };
 /* Return intent only; the enclosing popup executes actions after the frame. */
 static int session_menu(cui_ctx *ui) {
     const char *user = getenv("USER"); int action = SESSION_NONE;
@@ -913,6 +926,7 @@ static int session_menu(cui_ctx *ui) {
         }
         cui_separator(ui);
         if (cui_button(ui, "Desktop settings", .icon = CUI_ICON_SETTINGS, .width = CUI_FILL)) action = SESSION_SETTINGS;
+        if (cui_button(ui, "Keyboard shortcuts", .icon = CUI_ICON_KEYBOARD, .width = CUI_FILL)) action = SESSION_SHORTCUTS;
         if (cui_button(ui, "Lock screen", .icon = CUI_ICON_LOCK, .width = CUI_FILL)) action = SESSION_LOCK;
         if (cui_button(ui, "Power menu", .icon = CUI_ICON_LOG_OUT, .width = CUI_FILL)) action = SESSION_POWER;
         cui_secondary(ui, "Shutdown and restart are handled by your mel power menu.");
@@ -944,6 +958,8 @@ static int draw_popup(Bar *b) {
         notifications_page(ui, b);
     } else if (b->popup_user) {
         session_action = session_menu(ui);
+    } else if (b->popup_keymap) {
+        if (keymap_page(ui, &b->keymap, b->popup_width)) b->popup_page = -1;
     } else {
         if (dashboard_shell(ui, &popup_state, &b->snapshot, &b->desktop, b->worker_busy)) b->popup_page = -1;
     }
@@ -951,6 +967,11 @@ static int draw_popup(Bar *b) {
     cui_sw_render(b->renderer, cui_get_draw_data(ui), image->data, b->popup_width, b->popup_height, image->bytes_per_line, CUI_SW_BGRA);
     XPutImage(b->dpy, b->popup, b->gc, image, 0, 0, 0, 0, b->popup_width, b->popup_height);
     XDestroyImage(image); XFlush(b->dpy);
+    if (session_action == SESSION_SHORTCUTS) {
+        int i, index = 0;
+        for (i = 0; i < b->panel_count; i++) if (b->panels[i].id == b->popup_monitor) { index = i; break; }
+        use_panel(b, index); open_popup(b, 8); use_panel(b, 0); return 1;
+    }
     if (session_action == SESSION_SETTINGS) { b->popup_user = 0; popup_state.page = 4; b->popup_dirty = 1; }
     else if (session_action == SESSION_CLOSE) b->popup_page = -1;
     else if (session_action == SESSION_POWER) { b->popup_page = -1; launch_power_menu(); }
@@ -1260,7 +1281,7 @@ static void simple_tooltip(cui_ctx *ui, const Bar *b) {
     }
     case TIP_LANGUAGE:
         title = "Keyboard layout"; glyph = CUI_ICON_KEYBOARD; detail = b->language;
-        hint = "Click to cycle layouts"; break;
+        hint = "Click: layout · right-click: shortcuts"; break;
     case TIP_DASHBOARD:
         title = "Control center"; glyph = CUI_ICON_LAYOUT_DASHBOARD; detail = "Your desktop controls";
         hint = "Click to open · right-click notifications"; break;
@@ -1438,7 +1459,10 @@ static void clicked(Bar *b, XButtonEvent *e) {
         if (e->button == Button1) open_popup(b, 5);
         else if (e->button == Button3) open_popup(b, 6);
     }
-    else if (x >= l.language && x < l.language + 34 && e->button == Button1) next_keyboard_layout(b);
+    else if (x >= l.language && x < l.language + 34) {
+        if (e->button == Button1) next_keyboard_layout(b);
+        else if (e->button == Button3) open_popup(b, 8);
+    }
     else if (x >= l.audio && x < l.audio + 62) {
         if (e->button == Button1) open_popup(b, 2);
         else if (e->button == Button3 && b->snapshot.audio_available) audio_action(b, ACT_AUDIO_MUTE, 0);
@@ -1624,6 +1648,7 @@ int main(void) {
             } else if (e.type == PropertyNotify && e.xproperty.window == b.root && e.xproperty.atom == b.state_atom) {
                 close_tooltip(&b); read_workspace(&b); dirty = 1;
             } else if (e.type == PropertyNotify && e.xproperty.window == b.root && e.xproperty.atom == b.wm_atom) {
+                if (b.popup && b.popup_keymap) { keymap_read(&b); b.popup_dirty = 1; }
                 for (i = 0; i < b.panel_count; i++) send_command(&b, 2, (long)b.panels[i].win, b.panels[i].id);
             } else if (e.type == PropertyNotify && (index = icon_index(&b, e.xproperty.window)) >= 0 && e.xproperty.atom == b.xembed_info) {
                 int mapped = icon_mapped(&b, b.icons[index].win);

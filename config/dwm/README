@@ -285,7 +285,7 @@ config/dwm, fetch and build the pinned CUI revision (currently commit
     cmake -S dashboard -B dashboard/build
     cmake --build dashboard/build --target cui
     cmake --build dashboard/build --target dwm-launcher
-    cmake --build dashboard/build --target dashboard-radio-tile-test dashboard-home-test dashboard-device-list-test dashboard-components-test dashboard-brightness-test dashboard-display-board-test launcher-actions-test launcher-actions-ui-test
+    cmake --build dashboard/build --target dashboard-radio-tile-test dashboard-home-test dashboard-device-list-test dashboard-components-test dashboard-brightness-test dashboard-display-board-test launcher-actions-test launcher-actions-ui-test keymap-export-test
     ctest --test-dir dashboard/build --output-on-failure
     make clean
     make CUI=1
@@ -324,6 +324,16 @@ other X11 tray is running; existing autostart files are left unchanged. Set
 DWM_NO_CUI_BAR=1 before starting dwm to disable automatic launch.
 
 See ../cui-bar/README for build instructions, controls, and limitations.
+
+The bar's Keyboard shortcuts page reads the keyboard and mouse bindings that
+were compiled into the running dwm; it does not maintain a second static
+keymap. Right-click the keyboard-layout indicator or open the session menu.
+The visual CUI keyboard supports only a subset of modifier combinations and
+keys, but the searchable list includes all exported bindings (up to 512, with a
+warning if truncated). It is read-only, does not include shortcuts from other
+programs, and labels unknown custom dwm functions generically. Spawn entries
+show the executable, not its arguments. Rebuild and restart dwm and the bar to
+pick up changes to config.h; unavailable or older dwm builds are not guessed.
 
 The CUI dashboard and the bar's control popup include a full monitor section
 built on xrandr. A read-only CUI board draws active displays to scale in their

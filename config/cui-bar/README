@@ -99,7 +99,15 @@ closes a focused popup, while dwm shortcuts can switch windows. A popup closes
 when focus moves to another window.
 
 Click the grid button to open the dashboard, or click the keyboard layout to
-cycle through the XKB layouts actually configured in the session. Click a
+cycle through the XKB layouts actually configured in the session. Right-click
+the layout indicator for Keyboard shortcuts (also available in the session
+menu). The searchable list is exported by the running dwm from its compiled
+keyboard and mouse bindings. On wider screens the CUI keymap diagram previews
+its supported modifier combinations; the list includes combinations and keys
+that the diagram cannot show. It is read-only and does not include shortcuts
+from other programs. Unknown custom dwm functions are labelled as custom.
+Build and restart both dwm and the bar to enable the feature; older dwm builds
+show an unavailable message instead of guessed shortcuts. Click a
 workspace to view it on that monitor. Click volume, network or
 Bluetooth to open the bar's integrated CUI control popup on that monitor. Hover
 the clock for a dot-matrix time display and calendar preview; click it to open

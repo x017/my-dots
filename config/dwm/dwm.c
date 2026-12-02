@@ -321,6 +321,7 @@ static Window root, wmcheckwin;
 
 /* configuration, allows nested code to access above variables */
 #include "config.h"
+#include "keymap_export.h"
 
 /* IPC v3 adds one per-monitor flag for a selected, visible fullscreen client. */
 static void publishbar(void) {
@@ -2972,6 +2973,7 @@ void setup(void) {
                   PropModeReplace, (unsigned char *)&wmcheckwin, 1);
   XChangeProperty(dpy, wmcheckwin, netatom[NetWMName], utf8string, 8,
                   PropModeReplace, (unsigned char *)"dwm", 3);
+  publishkeymap(utf8string);
   XChangeProperty(dpy, root, netatom[NetWMCheck], XA_WINDOW, 32,
                   PropModeReplace, (unsigned char *)&wmcheckwin, 1);
   /* EWMH support per view */
