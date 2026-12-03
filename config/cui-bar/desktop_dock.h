@@ -10,7 +10,7 @@ typedef struct { Window win; cui_texture texture; int width, height; } DesktopIc
 struct DesktopDock {
     Window win, input; GC gc; Colormap colormap; Visual *visual; int depth, argb;
     cui_ctx *ui; DockData data;
-    cui_rect hit[11]; cui_id hit_id[11]; int hit_count, mouse_x, mouse_y, mouse_inside;
+    cui_rect hit[11], surface; cui_id hit_id[11]; int hit_count, mouse_x, mouse_y, mouse_inside;
     DesktopIcon icons[DWM_DOCK_MAX_WINDOWS]; int icon_count;
     DockPin pins[DOCK_MAX_PINS]; int pin_count, launch_index;
     int x, y, width, mapped, dirty, page, pressed, press_page, monitor;
@@ -67,7 +67,7 @@ static void desktop_dock_icon_changed(Bar *b, int index, Window win) {
     }
 }
 /* CUI owns dock layout, spring animation, tooltips and click handling. The
- * pinned CUI extension only adds image icons and transparent panel support. */
+ * pinned CUI extension adds support for application image icons. */
 static Window desktop_dock_component(cui_ctx *ui, DesktopDock *d) {
     struct { int pin, window; } entries[DWM_DOCK_MAX_WINDOWS + DOCK_MAX_PINS];
     int used[DWM_DOCK_MAX_WINDOWS] = {0}, count=0, cap=desktop_dock_capacity(d->width), first, end, i, j, pages;
@@ -86,7 +86,7 @@ static Window desktop_dock_component(cui_ctx *ui, DesktopDock *d) {
     d->hit_count=0;
     cui_column(ui, .width = CUI_FILL, .height = CUI_FILL) {
         cui_box(ui, .width = CUI_FILL, .height = CUI_PX(DESKTOP_DOCK_HEIGHT - 74)) { }
-        cui_dock(ui, "desktop-dock", .transparent = true) {
+        if (count) cui_dock(ui, "desktop-dock") {
             for (i=first;i<end;i++) {
                 int pin=entries[i].pin, win=entries[i].window;
                 DockItem *e=win>=0 ? &d->data.items[win] : NULL;
@@ -175,6 +175,21 @@ static void desktop_dock_input_mask(unsigned char *bits, int width, int height, 
         for(y=y0;y<y1;y++) for(x=x0;x<x1;x++) bits[(size_t)y*stride+x/8] |= 1u<<(x%8);
     }
 }
+/* Include the visible CUI panel in the pointer target as well as each icon.
+ * Use its rendered alpha so its rounded corners remain click-through. */
+static void desktop_dock_input_surface(unsigned char *bits, int width, int height,
+                                       const unsigned char *pixels, int stride,
+                                       cui_rect surface, int threshold) {
+    int x, y, x0=(int)floorf(surface.x), x1=(int)ceilf(surface.x+surface.w);
+    int y0=(int)floorf(surface.y), y1=(int)ceilf(surface.y+surface.h), bytes=(width+7)/8;
+    if (x0<0) x0=0;
+    if (y0<0) y0=0;
+    if (x1>width) x1=width;
+    if (y1>height) y1=height;
+    for (y=y0;y<y1;y++) for (x=x0;x<x1;x++)
+        if (pixels[(size_t)y*stride+4*x+3]>=threshold)
+            bits[(size_t)y*bytes+x/8] |= (unsigned char)(1u<<(x%8));
+}
 static int desktop_dock_shape(Bar *b, DesktopDock *d, XImage *image) {
     typedef void (*Combine)(Display *, Window, int, int, int, Pixmap, int);
     static void *lib; Combine combine; unsigned char *bits; Pixmap mask;
@@ -187,9 +202,12 @@ static int desktop_dock_shape(Bar *b, DesktopDock *d, XImage *image) {
     mask = XCreateBitmapFromData(b->dpy, d->win, (char *)bits, d->width, DESKTOP_DOCK_HEIGHT); free(bits);
     if (!mask) return 0;
     combine(b->dpy, d->win, 0, 0, 0, mask, 0); XFreePixmap(b->dpy, mask);
-    /* A separate InputOnly window covers full icon hit boxes. */
+    /* A separate InputOnly window covers icon hit boxes and the visible panel. */
     bits = calloc((size_t)stride, DESKTOP_DOCK_HEIGHT); if (!bits) return 0;
     desktop_dock_input_mask(bits, d->width, DESKTOP_DOCK_HEIGHT, d->hit, d->hit_count);
+    desktop_dock_input_surface(bits, d->width, DESKTOP_DOCK_HEIGHT,
+                               (unsigned char *)image->data, image->bytes_per_line,
+                               d->surface, d->argb ? 8 : 128);
     mask = XCreateBitmapFromData(b->dpy, d->input, (char *)bits, d->width, DESKTOP_DOCK_HEIGHT); free(bits);
     if (!mask) return 0;
     combine(b->dpy, d->input, 0, 0, 0, mask, 0); XFreePixmap(b->dpy, mask);
@@ -209,6 +227,7 @@ static void desktop_dock_draw(Bar *b, int index) {
     cui_set_viewport(d->ui, d->width, DESKTOP_DOCK_HEIGHT, 1);
     cui_begin_frame(d->ui, frame_delta(&d->frame_at)); target = desktop_dock_component(d->ui, d); cui_end_frame(d->ui);
     { int i; for (i=0; i<d->hit_count; i++) d->hit[i]=cui_get_rect(d->ui,d->hit_id[i]); }
+    d->surface = d->hit_count ? cui_get_rect(d->ui,cui_make_id(d->ui,"desktop-dock")) : (cui_rect){0};
     white = malloc((size_t)image->bytes_per_line * DESKTOP_DOCK_HEIGHT);
     if (!white) { XDestroyImage(image); return; }
     dd = *cui_get_draw_data(d->ui); dd.clear_color = CUI_RGB(0);

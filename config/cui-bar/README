@@ -109,9 +109,9 @@ Build and restart both dwm and the bar to enable the feature; older dwm builds
 show an unavailable message instead of guessed shortcuts. Click a
 workspace to view it on that monitor. A persistent desktop dock is centered at
 the bottom of each monitor. It uses CUI's dock component, including its hover
-magnification and tooltips, without a backing panel. The bar applies the small
-CUI patch in patches/cui-dock-images.patch to support transparent backgrounds
-and real image icons; it does not replace the component's interaction logic.
+magnification, tooltips and its rounded background, colored to match the desktop.
+The bar applies the small CUI patch in patches/cui-dock-images.patch to support
+real image icons; it does not replace the component's interaction logic.
 
 The dock includes installed desktop entries for Firefox, Code OSS, Ghostty and
 Nemo when found, plus other windows on the current workspace. Click a pinned

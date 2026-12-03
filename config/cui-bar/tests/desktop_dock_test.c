@@ -5,6 +5,7 @@
 static Window frame(cui_ctx *ui, DesktopDock *d) {
     Window w; int i; cui_begin_frame(ui,1.0f/60); w=desktop_dock_component(ui,d); cui_end_frame(ui);
     for (i=0; i<d->hit_count; i++) d->hit[i]=cui_get_rect(ui,d->hit_id[i]);
+    d->surface = d->hit_count ? cui_get_rect(ui,cui_make_id(ui,"desktop-dock")) : (cui_rect){0};
     return w;
 }
 static Window click(cui_ctx *ui, DesktopDock *d, cui_rect r) {
@@ -58,10 +59,15 @@ int main(void) {
       for(y=0;y<82;y++) for(x=0;x<560;x++) if(mask[y*bytes+x/8] & (1u<<(x%8))) top++;
       for(y=0;y<DESKTOP_DOCK_HEIGHT;y++) if(!(mask[y*bytes]&1)) outside++;
       assert(top>30 && outside>DESKTOP_DOCK_HEIGHT/2);
-      /* There is no dock-shaped backing between adjacent icons. */
+      /* The real CUI dock surface remains visible and interactive between icons. */
       { int gap = (int)(d->hit[1].x + d->hit[1].w + 4);
         int mid = (int)(d->hit[1].y + d->hit[1].h / 2);
-        assert(!(mask[mid*bytes+gap/8] & (1u<<(gap%8)))); }
+        unsigned char *input=calloc(bytes * DESKTOP_DOCK_HEIGHT,1); assert(input);
+        assert(mask[mid*bytes+gap/8] & (1u<<(gap%8)));
+        desktop_dock_input_mask(input,560,DESKTOP_DOCK_HEIGHT,d->hit,d->hit_count);
+        desktop_dock_input_surface(input,560,DESKTOP_DOCK_HEIGHT,pixels,560*4,d->surface,8);
+        assert(input[mid*bytes+gap/8] & (1u<<(gap%8)));
+        assert(!(input[0]&1)); free(input); }
       free(white); free(mask); free(pixels); }
     { unsigned char bits[8]={0}; cui_rect hit={2,1,3,2};
       desktop_dock_input_mask(bits,8,8,&hit,1);
