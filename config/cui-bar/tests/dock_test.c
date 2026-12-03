@@ -1,4 +1,4 @@
-/* Headless real CUI dock interactions and bounded workspace snapshot parsing. */
+/* Headless window-list interactions and bounded workspace snapshot parsing. */
 #define main cui_bar_program_main
 #include "../bar.c"
 #undef main
@@ -18,7 +18,7 @@ int main(void) {
         11, 0, DWM_DOCK_SELECTED, 12, 0, 0, 13, 1, DWM_DOCK_URGENT, 14, 0, 0};
     DockData d; Bar *b = calloc(1, sizeof *b); int i, close = 0;
     cui_sw_renderer *r = cui_sw_create(); cui_ctx *ui = cui_create(&(cui_ctx_desc){.renderer = cui_sw_iface(r), .theme = CUI_THEME_DARK});
-    cui_rect dock, rect; Window result;
+    cui_rect rect; Window result;
     assert(b && r && ui);
     assert(dock_decode(&d, payload, 16, 42, 0) && d.available && d.count == 3 && d.items[0].win == 11 && d.items[0].selected);
     assert(dock_decode(&d, payload, 16, 42, 1) && d.count == 1 && d.items[0].win == 13 && d.items[0].urgent);
@@ -34,12 +34,10 @@ int main(void) {
         snprintf(b->dock_data.items[i].title, sizeof b->dock_data.items[i].title, "Window %d", i + 1);
         strcpy(b->dock_data.items[i].class_name, i == 0 ? "Firefox" : "unknown");
     }
-    assert(!strcmp(dock_icon("Firefox"), CUI_ICON_GLOBE)); assert(!strcmp(dock_icon("unknown"), CUI_ICON_GRID_3X3));
     style(ui); cui_set_reduced_motion(ui, true); cui_set_viewport(ui, 560, 520, 1);
     for (i=0; i<4; i++) frame(ui,b);
-    dock = cui_get_rect(ui, cui_make_id(ui, "workspace-dock")); assert(dock.w > 0 && dock.x >= 0 && dock.x + dock.w <= 560);
-    rect = (cui_rect){dock.x + 8, dock.y + 8, 40, 40};
-    result = click_at(ui,b,rect); assert(result == 11);
+    cui_push_id_int(ui, 0); rect = cui_get_rect(ui, cui_make_id(ui, "Focus")); cui_pop_id(ui);
+    assert(rect.w > 0); result = click_at(ui,b,rect); assert(result == 11);
     frame(ui,b); cui_push_id_int(ui, 1); rect = cui_get_rect(ui, cui_make_id(ui, "Focus")); cui_pop_id(ui);
     assert(rect.w > 0); result = click_at(ui,b,rect); assert(result == 12);
     b->dock_mouse_in_progress = 1; b->dock_press_generation = b->dock_generation = 3; b->dock_press_page = b->dock_page;
@@ -49,8 +47,7 @@ int main(void) {
     b->dock_page = 0; b->popup_width = 300; b->dock_data.count = 10;
     for (i=3; i<10; i++) { b->dock_data.items[i].win = i+20; strcpy(b->dock_data.items[i].title, "Other window"); }
     cui_set_viewport(ui, 300, 520, 1); for(i=0;i<4;i++) frame(ui,b);
-    dock = cui_get_rect(ui, cui_make_id(ui, "workspace-dock")); assert(dock.w > 0 && dock.x >= 0 && dock.x + dock.w <= 300);
     rect = cui_get_rect(ui, cui_make_id(ui, "Next")); assert(rect.w > 0); click_at(ui,b,rect); frame(ui,b); assert(b->dock_page == 1);
     cui_begin_frame(ui, 1.0f/60); dock_page(ui,b,&close); cui_end_frame(ui); assert(!close);
-    cui_destroy(ui); cui_sw_destroy(r); free(b); puts("workspace dock parsing, focus intent, pagination and stale-click guard passed"); return 0;
+    cui_destroy(ui); cui_sw_destroy(r); free(b); puts("workspace list parsing, focus intent, pagination and stale-click guard passed"); return 0;
 }

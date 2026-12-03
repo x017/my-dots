@@ -15,7 +15,7 @@
 #define LAUNCHER_MAX_APPS 512
 
 typedef struct {
-    char name[128], exec[512], group[40], binary[48], icon[128], desktop[512], wmclass[128];
+    char name[128], exec[512], group[40], binary[48], icon[128], desktop[512];
     int terminal;
 } LauncherApp;
 typedef struct { LauncherApp items[LAUNCHER_MAX_APPS]; int count; } LauncherAppList;
@@ -130,7 +130,6 @@ static int launcher_desktop_parse(const char *path, LauncherApp *app) {
         else if (!strcmp(key, "TryExec")) snprintf(tryexec, sizeof tryexec, "%s", value);
         else if (!strcmp(key, "Categories")) snprintf(categories, sizeof categories, "%s", value);
         else if (!strcmp(key, "Icon")) snprintf(app->icon, sizeof app->icon, "%s", value);
-        else if (!strcmp(key, "StartupWMClass")) snprintf(app->wmclass, sizeof app->wmclass, "%s", value);
         else if (!strncmp(key, "Name[", 5)) {
             char tag[32];
             snprintf(tag, sizeof tag, "%s", key + 5);

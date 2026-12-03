@@ -57,15 +57,6 @@ static void dock_load(Bar *b, int monitor, DockData *result) {
 static void dock_read(Bar *b) {
     dock_load(b, b->popup_monitor, &b->dock_data); b->dock_generation++;
 }
-static const char *dock_icon(const char *name) {
-    if (keymap_match(name, "firefox") || keymap_match(name, "chrome") || keymap_match(name, "browser")) return CUI_ICON_GLOBE;
-    if (keymap_match(name, "terminal") || keymap_match(name, "ghostty") || keymap_match(name, "alacritty")) return CUI_ICON_TERMINAL;
-    if (keymap_match(name, "code") || keymap_match(name, "editor")) return CUI_ICON_CODE;
-    if (keymap_match(name, "file") || keymap_match(name, "nemo") || keymap_match(name, "thunar")) return CUI_ICON_FOLDER;
-    if (keymap_match(name, "music") || keymap_match(name, "spotify")) return CUI_ICON_MUSIC;
-    if (keymap_match(name, "vlc") || keymap_match(name, "video")) return CUI_ICON_VIDEO;
-    return CUI_ICON_GRID_3X3;
-}
 static int dock_page_size(int width) {
     int n = (width - 72) / 52;
     if (n < 1) n = 1;
@@ -95,7 +86,7 @@ static Window dock_page(cui_ctx *ui, Bar *b, int *close) {
             if (cui_button(ui, "Close", .size = CUI_SIZE_SM, .variant = CUI_BUTTON_GHOST)) *close = 1;
         }
         if (!d->available) {
-            cui_secondary(ui, "Window data unavailable. Rebuild and restart dwm, then reopen the dock.");
+            cui_secondary(ui, "Window data unavailable. Rebuild and restart dwm, then reopen this list.");
         } else if (!d->count) {
             cui_secondary(ui, "No open windows on this workspace.");
         } else {
@@ -106,16 +97,6 @@ static Window dock_page(cui_ctx *ui, Bar *b, int *close) {
                     if (cui_button(ui, "Previous", .size = CUI_SIZE_SM, .disabled = b->dock_page == 0)) b->dock_page--;
                     cui_text(ui, status, .size = 12, .color = CUI_COLOR_TEXT_SECONDARY);
                     if (cui_button(ui, "Next", .size = CUI_SIZE_SM, .disabled = b->dock_page + 1 >= pages)) b->dock_page++;
-                }
-            }
-            /* Dock owns a floating surface; room above it allows magnification. */
-            cui_box(ui, .width = CUI_FILL, .height = CUI_PX(18)) { }
-            cui_dock(ui, "workspace-dock", .size = 40, .magnify = 1.25f) {
-                for (i = first; i < last; i++) {
-                    DockItem *e = &d->items[i];
-                    if (cui_dock_item(ui, dock_icon(e->class_name), e->title, .running = true,
-                                      .color = e->urgent ? CUI_RGB(0x784b50) : e->selected ? CUI_RGB(0x426984) : CUI_RGB(0x303b46)))
-                        chosen = e->win;
                 }
             }
             cui_text(ui, "Select a window to focus it", .size = 12, .color = CUI_COLOR_TEXT_SECONDARY);
