@@ -1690,6 +1690,12 @@ void clientmessage(XEvent *e) {
         m->externaldock = w; m->externaldockheight = reserve;
         updateworkarea(m); arrange(m); publishbar();
       }
+    } else if (cme->data.l[0] == DWM_DOCK_UNRESERVE_COMMAND && m) {
+      Window w = (Window)(uint32_t)cme->data.l[1];
+      if (dock_unreserve_allowed(m->externaldock, w)) {
+        m->externaldock = None; m->externaldockheight = 0;
+        updateworkarea(m); arrange(m); publishbar();
+      }
     } else if (cme->data.l[0] == DWM_BAR_PALETTE_COMMAND) {
       long action = cme->data.l[1];
       Arg arg = {0};

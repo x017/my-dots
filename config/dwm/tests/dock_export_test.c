@@ -29,6 +29,7 @@ int main(void) {
     memset(lots,0,sizeof lots); b.next=NULL; a.next=NULL; a.sel=NULL; a.tagset[0]=1; a.clients=lots;
     for(i=0;i<130;i++){lots[i].win=(Window)(i+20);lots[i].tags=1;lots[i].mon=&a;lots[i].next=i<129?&lots[i+1]:NULL;}
     publishdock(); assert(captured[2]==130 && captured[3]==DWM_DOCK_MAX_WINDOWS && count==4 + DWM_DOCK_MAX_WINDOWS*3);
+    assert(dock_unreserve_allowed(22,22) && !dock_unreserve_allowed(0,0) && !dock_unreserve_allowed(22,23));
     assert(dock_focus_allowed(1,1,0,0) && !dock_focus_allowed(0,1,0,0) && !dock_focus_allowed(1,0,0,0) && !dock_focus_allowed(1,1,1,0));
     assert(dock_reserve_geometry(0,0,1920,1080,580,992,760,80,1)==88);
     assert(dock_reserve_geometry(-1920,0,1920,1080,-1350,992,760,80,1)==88);

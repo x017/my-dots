@@ -114,8 +114,15 @@ panel and shows the window's own _NET_WM_ICON when provided. If a window does
 not publish an icon, a neutral class-based symbol is shown instead; installed
 icon themes are not searched. Scroll over an icon to change pages when needed,
 or right-click an icon to open the full window list. The dock hides for
-fullscreen windows. dwm reserves space for it so tiled windows are not covered;
-floating windows can overlap it. The dock requires X Shape; if unavailable, use
+fullscreen windows. Right-click the bar's lock button to open the session menu:
+use Hide/Show desktop dock to disable or enable it, and Stop reserving/Reserve
+dock space to independently control whether tiled windows leave room for it.
+These choices apply to all monitors for the current bar session. To change the
+startup defaults, set CUI_DOCK_ENABLED=0 and/or CUI_DOCK_RESERVE=0 in the
+session environment before starting the bar. When space is not reserved tiled
+windows may overlap the dock; floating windows can overlap it either way.
+A compositor allows smooth per-pixel transparency; without one the dock uses a
+one-bit X Shape mask, so icon edges may be less smooth. The dock requires X Shape; if unavailable, use
 Open windows in the session menu or right-click the workspace rail instead.
 Control popups and the dock use CUI components with the desktop's Editor Dark palette and proportional fonts. An older or missing dwm shows an unavailable message in the window list;
 snapshots above 128 windows report truncation. Click volume, network or

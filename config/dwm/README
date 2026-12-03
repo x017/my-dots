@@ -364,6 +364,8 @@ a folder and disables this fallback.
 The CUI bar's bottom-centered desktop dock uses a versioned, bounded snapshot
 of visible managed windows per monitor. dwm validates focus requests against
 the current monitor and workspace and preserves fullscreen focus locking. It
-reserves a bottom strip for the dock and releases it when the bar exits; the
-dock hides during fullscreen. Rebuild and restart both dwm and the bar to
-enable it.
+can reserve a bottom strip for the dock and releases it when the bar exits; the
+dock hides during fullscreen. In the bar's right-click Lock session menu, the
+dock visibility and its reserved space can be toggled independently. The bar
+session defaults can be changed with CUI_DOCK_ENABLED=0 or CUI_DOCK_RESERVE=0.
+Rebuild and restart both dwm and the bar for these controls to work.

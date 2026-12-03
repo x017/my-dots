@@ -38,14 +38,16 @@ int main(void) {
      * conversion to a shaped-window mask without a surrounding rectangle. */
     { int bytes = (560 + 7)/8, y, x, top = 0, outside = 0;
       unsigned char *pixels=calloc(560 * DESKTOP_DOCK_HEIGHT, 4), *mask=calloc(bytes * DESKTOP_DOCK_HEIGHT, 1);
-      cui_color bg; assert(pixels && mask);
+      unsigned char *white=calloc(560 * DESKTOP_DOCK_HEIGHT,4); cui_draw_data dd; assert(pixels && mask && white);
       d->width=560; d->page=0; cui_set_viewport(ui,560,DESKTOP_DOCK_HEIGHT,1);
       for(i=0;i<5;i++) frame(ui,d);
       cui_input_mouse_move(ui,d->hit[1].x+d->hit[1].w/2,d->hit[1].y+d->hit[1].h/2);
       for(i=0;i<100;i++) frame(ui,d);
-      bg=cui_get_draw_data(ui)->clear_color;
-      cui_sw_render(r,cui_get_draw_data(ui),pixels,560,DESKTOP_DOCK_HEIGHT,560*4,CUI_SW_BGRA);
-      assert(desktop_dock_mask(mask,560,DESKTOP_DOCK_HEIGHT,pixels,560*4,bg));
+      dd=*cui_get_draw_data(ui); dd.clear_color=CUI_RGB(0);
+      cui_sw_render(r,&dd,pixels,560,DESKTOP_DOCK_HEIGHT,560*4,CUI_SW_BGRA);
+      dd.clear_color=CUI_RGB(0xffffff); cui_sw_render(r,&dd,white,560,DESKTOP_DOCK_HEIGHT,560*4,CUI_SW_BGRA);
+      desktop_dock_alpha(pixels,white,560,DESKTOP_DOCK_HEIGHT,560*4,1);
+      assert(desktop_dock_mask(mask,560,DESKTOP_DOCK_HEIGHT,pixels,560*4,8));
       for(y=0;y<82;y++) for(x=0;x<560;x++) if(mask[y*bytes+x/8] & (1u<<(x%8))) top++;
       for(y=0;y<DESKTOP_DOCK_HEIGHT;y++) if(!(mask[y*bytes]&1)) outside++;
       assert(top>30 && outside>DESKTOP_DOCK_HEIGHT/2);
@@ -53,12 +55,17 @@ int main(void) {
       { int gap = (int)(d->hit[1].x + d->hit[1].w + 4);
         int mid = (int)(d->hit[1].y + d->hit[1].h / 2);
         assert(!(mask[mid*bytes+gap/8] & (1u<<(gap%8)))); }
-      free(mask); free(pixels); }
-    { unsigned char image[5*5*4] = {0}, mask[5]; int x, y;
-      for(y=1;y<4;y++) for(x=1;x<4;x++) image[(y*5+x)*4]=255;
-      image[(2*5+2)*4]=0; /* background-coloured text enclosed by a surface */
-      assert(desktop_dock_mask(mask,5,5,image,20,CUI_RGB(0)));
-      assert(!(mask[0]&1) && (mask[2] & (1u<<2)) && !(mask[2]&1)); }
+      free(white); free(mask); free(pixels); }
+    { unsigned char black[12]={0,0,0,255, 0,0,0,255, 50,25,0,255};
+      unsigned char white[12]={255,255,255,255, 0,0,0,255, 177,152,127,255};
+      unsigned char mask[1];
+      desktop_dock_alpha(black,white,3,1,12,1);
+      assert(black[3]==0 && black[7]==255 && black[11]==128);
+      assert(desktop_dock_mask(mask,3,1,black,12,8));
+      assert(!(mask[0]&1) && (mask[0]&2) && (mask[0]&4));
+      black[8]=50; black[9]=25; black[10]=0;
+      desktop_dock_alpha(black+8,white+8,1,1,4,0);
+      assert(black[8]==100 && black[9]==50 && black[11]==128); }
     { /* Real texture pixels are rendered unchanged, without a colored tile. */
       unsigned char red[4*4*4], *px=calloc(560*DESKTOP_DOCK_HEIGHT,4); int x,y; assert(px);
       for(i=0;i<16;i++) { red[4*i]=230; red[4*i+1]=20; red[4*i+2]=30; red[4*i+3]=255; }

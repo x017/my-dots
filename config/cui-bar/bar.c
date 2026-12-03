@@ -80,7 +80,7 @@ typedef struct {
     Atom state_atom, command_atom, wm_atom, xkb_rules, dock_atom, dock_title_atom, dock_utf8_atom, dock_icon_atom;
     unsigned long active, occupied, urgent;
     int mx, my, mw, tag_count, worker_fd, worker_busy, worker_completed, worker_waiting;
-    Panel panels[16]; int panel_count, current;
+    Panel panels[16]; int panel_count, current; int dock_reserve, dock_enabled;
     Snapshot snapshot;
     DesktopState desktop;
     int ethernet, network_available, cpu, memory, temperature, battery;
@@ -465,6 +465,8 @@ static int panel_index(Bar *b, Window w) {
 static void close_popup(Bar *b);
 static void close_tooltip(Bar *b);
 static void desktop_dock_destroy(Bar *b, Panel *p);
+static void desktop_dock_set_reserve(Bar *b, int enabled);
+static void desktop_dock_set_enabled(Bar *b, int enabled);
 /* Accept the old geometry-only protocol too, so upgrading the bar first is safe. */
 static int workspace_header(const unsigned long *v, unsigned long n, int *count, int *stride) {
     if (n < 3 || (v[0] != 2 && v[0] != 3)) return 0;
@@ -713,7 +715,7 @@ static void open_popup(Bar *b, int page) {
     XSetWindowAttributes attr; cui_renderer_iface iface;
     Panel *p = &b->panels[b->current];
     int max_width = page == 4 ? 360 : page == 6 || page == 7 ? 400 : page == 8 ? 820 : page == 9 ? 560 : 490;
-    int max_height = page == 4 ? 450 : page == 6 || page == 7 ? 480 : page == 8 ? 700 : page == 9 ? 520 : 650;
+    int max_height = page == 4 ? 450 : page == 6 ? 480 : page == 7 ? 540 : page == 8 ? 700 : page == 9 ? 520 : 650;
     int width = p->width < max_width ? p->width : max_width;
     int height = p->height - HEIGHT - 12;
     if (height > max_height) height = max_height;
@@ -963,9 +965,9 @@ static void notifications_page(cui_ctx *ui, Bar *b) {
         }
     }
 }
-enum { SESSION_NONE, SESSION_SETTINGS, SESSION_POWER, SESSION_LOCK, SESSION_SHORTCUTS, SESSION_WINDOWS, SESSION_CLOSE };
+enum { SESSION_NONE, SESSION_SETTINGS, SESSION_POWER, SESSION_LOCK, SESSION_SHORTCUTS, SESSION_WINDOWS, SESSION_DOCK_RESERVE, SESSION_DOCK_VISIBILITY, SESSION_CLOSE };
 /* Return intent only; the enclosing popup executes actions after the frame. */
-static int session_menu(cui_ctx *ui) {
+static int session_menu(cui_ctx *ui, int dock_reserve, int dock_enabled) {
     const char *user = getenv("USER"); int action = SESSION_NONE;
     if (!user || !*user) user = "Session";
     cui_scroll(ui, .id = "session", .width = CUI_FILL, .height = CUI_FILL, .pad = 16, .gap = 12) {
@@ -981,6 +983,8 @@ static int session_menu(cui_ctx *ui) {
         if (cui_button(ui, "Desktop settings", .icon = CUI_ICON_SETTINGS, .width = CUI_FILL)) action = SESSION_SETTINGS;
         if (cui_button(ui, "Open windows", .icon = CUI_ICON_GRID_3X3, .width = CUI_FILL)) action = SESSION_WINDOWS;
         if (cui_button(ui, "Keyboard shortcuts", .icon = CUI_ICON_KEYBOARD, .width = CUI_FILL)) action = SESSION_SHORTCUTS;
+        if (cui_button(ui, dock_enabled ? "Hide desktop dock" : "Show desktop dock", .width = CUI_FILL)) action = SESSION_DOCK_VISIBILITY;
+        if (cui_button(ui, dock_reserve ? "Stop reserving dock space" : "Reserve dock space", .width = CUI_FILL)) action = SESSION_DOCK_RESERVE;
         if (cui_button(ui, "Lock screen", .icon = CUI_ICON_LOCK, .width = CUI_FILL)) action = SESSION_LOCK;
         if (cui_button(ui, "Power menu", .icon = CUI_ICON_LOG_OUT, .width = CUI_FILL)) action = SESSION_POWER;
         cui_secondary(ui, "Shutdown and restart are handled by your mel power menu.");
@@ -1011,7 +1015,7 @@ static int draw_popup(Bar *b) {
     } else if (b->popup_notifications) {
         notifications_page(ui, b);
     } else if (b->popup_user) {
-        session_action = session_menu(ui);
+        session_action = session_menu(ui, b->dock_reserve, b->dock_enabled);
     } else if (b->popup_keymap) {
         if (keymap_page(ui, &b->keymap, b->popup_width)) b->popup_page = -1;
     } else if (b->popup_dock) {
@@ -1033,6 +1037,8 @@ static int draw_popup(Bar *b) {
         for (i = 0; i < b->panel_count; i++) if (b->panels[i].id == b->popup_monitor) { index = i; break; }
         use_panel(b, index); open_popup(b, session_action == SESSION_SHORTCUTS ? 8 : 9); use_panel(b, 0); return 1;
     }
+    if (session_action == SESSION_DOCK_VISIBILITY) { desktop_dock_set_enabled(b, !b->dock_enabled); b->popup_dirty = 1; }
+    if (session_action == SESSION_DOCK_RESERVE) { desktop_dock_set_reserve(b, !b->dock_reserve); b->popup_dirty = 1; }
     if (session_action == SESSION_SETTINGS) { b->popup_user = 0; popup_state.page = 4; b->popup_dirty = 1; }
     else if (session_action == SESSION_CLOSE) b->popup_page = -1;
     else if (session_action == SESSION_POWER) { b->popup_page = -1; launch_power_menu(); }
@@ -1599,6 +1605,8 @@ int main(void) {
     Bar b = {0}; XSetWindowAttributes attr; WorkerFrame incoming; size_t received = 0;
     time_t next_stats = 0; int dirty = 1, i, result = 0;
     cui_renderer_iface iface;
+    b.dock_enabled = !getenv("CUI_DOCK_ENABLED") || strcmp(getenv("CUI_DOCK_ENABLED"), "0");
+    b.dock_reserve = !getenv("CUI_DOCK_RESERVE") || strcmp(getenv("CUI_DOCK_RESERVE"), "0");
     b.worker_fd = b.island_fd = b.live_fd = b.album_fd = b.weather_fd = -1; b.cpu = b.memory = b.temperature = b.battery = -1;
     b.tag_count = 9; strcpy(b.clock, "--:--"); strcpy(b.language, "--");
     signal(SIGINT, terminate); signal(SIGTERM, terminate); signal(SIGCHLD, SIG_IGN); signal(SIGPIPE, SIG_IGN);
@@ -1784,7 +1792,7 @@ int main(void) {
                 close_tooltip(&b); read_workspace(&b); dirty = 1;
                 for (i = 0; i < b.panel_count; i++) {
                     desktop_dock_sync(&b, i, 0);
-                    if (b.panels[i].dock) send_command(&b, DWM_DOCK_REGISTER_COMMAND, (long)b.panels[i].dock->win, b.panels[i].id);
+                    if (b.dock_reserve && b.panels[i].dock) send_command(&b, DWM_DOCK_REGISTER_COMMAND, (long)b.panels[i].dock->win, b.panels[i].id);
                 }
             } else if (e.type == PropertyNotify && e.xproperty.window == b.root && e.xproperty.atom == b.dock_atom) {
                 if (b.popup && b.popup_dock) { dock_read(&b); b.popup_dirty = 1; }
@@ -1795,7 +1803,7 @@ int main(void) {
                 for (i = 0; i < b.panel_count; i++) {
                     send_command(&b, 2, (long)b.panels[i].win, b.panels[i].id);
                     desktop_dock_sync(&b, i, 1);
-                    if (b.panels[i].dock) send_command(&b, DWM_DOCK_REGISTER_COMMAND, (long)b.panels[i].dock->win, b.panels[i].id);
+                    if (b.dock_reserve && b.panels[i].dock) send_command(&b, DWM_DOCK_REGISTER_COMMAND, (long)b.panels[i].dock->win, b.panels[i].id);
                 }
             } else if (e.type == PropertyNotify && e.xproperty.atom == b.dock_icon_atom) {
                 for (i = 0; i < b.panel_count; i++) desktop_dock_icon_changed(&b, i, e.xproperty.window);
