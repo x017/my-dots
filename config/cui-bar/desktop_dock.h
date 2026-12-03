@@ -3,14 +3,16 @@
 #ifndef CUI_BAR_DESKTOP_DOCK_H
 #define CUI_BAR_DESKTOP_DOCK_H
 #include "window_icon.h"
+#include "dock_apps.h"
 #define DESKTOP_DOCK_HEIGHT 144
 #define DESKTOP_DOCK_GAP 8
 typedef struct { Window win; cui_texture texture; int width, height; } DesktopIcon;
 struct DesktopDock {
-    Window win; GC gc; Colormap colormap; Visual *visual; int depth, argb;
+    Window win, input; GC gc; Colormap colormap; Visual *visual; int depth, argb;
     cui_ctx *ui; DockData data;
     cui_rect hit[11]; cui_id hit_id[11]; int hit_count, mouse_x, mouse_y, mouse_inside;
     DesktopIcon icons[DWM_DOCK_MAX_WINDOWS]; int icon_count;
+    DockPin pins[DOCK_MAX_PINS]; int pin_count, launch_index;
     int x, y, width, mapped, dirty, page, pressed, press_page, monitor;
     unsigned long generation, press_generation; double frame_at;
 };
@@ -64,46 +66,43 @@ static void desktop_dock_icon_changed(Bar *b, int index, Window win) {
         desktop_icon_load(b, d, &d->icons[i]); d->dirty = 1; return;
     }
 }
-typedef struct { cui_texture texture; int width, height, selected, urgent; const char *fallback; } DesktopIconPaint;
-static void desktop_icon_paint(cui_ctx *ui, cui_rect r, void *user) {
-    DesktopIconPaint *p = user; cui_rect image = r;
-    if (p->texture && p->width > 0 && p->height > 0) {
-        float scale = fminf(r.w / p->width, r.h / p->height);
-        image.w = p->width * scale; image.h = p->height * scale;
-        image.x += (r.w - image.w) / 2; image.y += (r.h - image.h) / 2;
-        cui_draw_image(ui, p->texture, image, (cui_rect){0,0,1,1}, CUI_CORNERS(0), CUI_RGB(0xffffff));
-    } else {
-        /* No application-provided icon: a neutral glyph, never a fake logo. */
-        cui_draw_icon(ui, p->fallback, r, r.w * .7f, CUI_COLOR_TEXT_SECONDARY);
-    }
-    if (p->selected || p->urgent)
-        cui_draw_circle(ui, (cui_vec2){r.x + r.w/2, r.y + r.h + 5}, 2, p->urgent ? CUI_COLOR_DANGER : CUI_COLOR_INFO);
-}
+/* CUI owns dock layout, spring animation, tooltips and click handling. The
+ * pinned CUI extension only adds image icons and transparent panel support. */
 static Window desktop_dock_component(cui_ctx *ui, DesktopDock *d) {
-    int cap = desktop_dock_capacity(d->width), first, end, i;
-    Window chosen = None; int pages = (d->data.count + cap - 1) / cap;
-    if (pages < 1) pages = 1;
-    if (d->page >= pages) d->page = pages - 1;
-    if (d->page < 0) d->page = 0;
-    first = d->page * cap; end = first + cap; if (end > d->data.count) end = d->data.count;
-    d->hit_count = 0;
-    cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .align = CUI_ALIGN_CENTER) {
-        cui_box(ui, .width = CUI_FILL, .height = CUI_PX(DESKTOP_DOCK_HEIGHT - 62)) { }
-        cui_row(ui, .gap = 8, .align = CUI_ALIGN_CENTER) {
-            for (i = first; i < end; i++) {
-                DockItem *e = &d->data.items[i]; DesktopIconPaint paint = {0}; char id[32];
-                cui_canvas_result result;
-                paint.fallback = dock_icon(e->class_name);
-                if (!strcmp(paint.fallback, CUI_ICON_GRID_3X3)) paint.fallback = CUI_ICON_SQUARE;
-                paint.selected = e->selected; paint.urgent = e->urgent;
-                if (i < d->icon_count && d->icons[i].win == e->win) {
-                    paint.texture = d->icons[i].texture; paint.width = d->icons[i].width; paint.height = d->icons[i].height;
+    struct { int pin, window; } entries[DWM_DOCK_MAX_WINDOWS + DOCK_MAX_PINS];
+    int used[DWM_DOCK_MAX_WINDOWS] = {0}, count=0, cap=desktop_dock_capacity(d->width), first, end, i, j, pages;
+    Window chosen=None; d->launch_index=-1;
+    for (i=0;i<d->pin_count;i++) {
+        int match=-1;
+        for (j=0;j<d->data.count;j++) if (!used[j] && dock_pin_matches(&d->pins[i].app,d->data.items[j].class_name)) { match=j; break; }
+        entries[count].pin=i; entries[count++].window=match;
+        if(match>=0) used[match]=1;
+    }
+    for (i=0;i<d->data.count;i++) if(!used[i]) { entries[count].pin=-1; entries[count++].window=i; }
+    pages=(count+cap-1)/cap; if(pages<1) pages=1;
+    if(d->page>=pages) d->page=pages-1;
+    if(d->page<0) d->page=0;
+    first=d->page*cap; end=first+cap; if(end>count) end=count;
+    d->hit_count=0;
+    cui_column(ui, .width = CUI_FILL, .height = CUI_FILL) {
+        cui_box(ui, .width = CUI_FILL, .height = CUI_PX(DESKTOP_DOCK_HEIGHT - 74)) { }
+        cui_dock(ui, "desktop-dock", .transparent = true) {
+            for (i=first;i<end;i++) {
+                int pin=entries[i].pin, win=entries[i].window;
+                DockItem *e=win>=0 ? &d->data.items[win] : NULL;
+                DesktopIcon *icon=e && win<d->icon_count && d->icons[win].win==e->win ? &d->icons[win] : NULL;
+                DockPin *p=pin>=0 ? &d->pins[pin] : NULL;
+                cui_texture texture=icon && icon->texture ? icon->texture : p ? p->texture : 0;
+                int iw=icon && icon->texture ? icon->width : p ? p->width : 0;
+                int ih=icon && icon->texture ? icon->height : p ? p->height : 0;
+                const char *label=e ? e->title : p->app.name;
+                const char *glyph=dock_icon(e ? e->class_name : p->app.binary);
+                if (!strcmp(glyph, CUI_ICON_GRID_3X3)) glyph=CUI_ICON_SQUARE;
+                if(cui_dock_item(ui, glyph, label, .plain=true, .running=e!=NULL,
+                                 .image=texture, .image_width=iw, .image_height=ih)) {
+                    if(e) chosen=e->win; else d->launch_index=pin;
                 }
-                snprintf(id, sizeof id, "window-%lu", (unsigned long)e->win);
-                result = cui_canvas(ui, id, CUI_PX(48), CUI_PX(48), desktop_icon_paint, &paint, sizeof paint);
-                d->hit_id[d->hit_count] = cui_last_id(ui); d->hit[d->hit_count] = result.rect; d->hit_count++;
-                cui_tooltip(ui, e->title);
-                if (result.clicked) chosen = e->win;
+                d->hit_id[d->hit_count]=cui_last_id(ui); d->hit_count++;
             }
         }
     }
@@ -116,7 +115,7 @@ static void desktop_dock_set_reserve(Bar *b, int enabled) {
                      (long)b->panels[i].dock->win, b->panels[i].id);
 }
 static int desktop_dock_index(Bar *b, Window win) {
-    int i; for (i = 0; i < b->panel_count; i++) if (b->panels[i].dock && b->panels[i].dock->win == win) return i;
+    int i; for (i = 0; i < b->panel_count; i++) if (b->panels[i].dock && (b->panels[i].dock->win == win || b->panels[i].dock->input == win)) return i;
     return -1;
 }
 static void desktop_dock_destroy(Bar *b, Panel *p) {
@@ -126,8 +125,10 @@ static void desktop_dock_destroy(Bar *b, Panel *p) {
             desktop_icon_unwatch(b, d, d->icons[i].win);
             if (d->icons[i].texture) cui_image_destroy(d->ui, d->icons[i].texture);
         }
+        for (i = 0; i < d->pin_count; i++) if (d->pins[i].texture) cui_image_destroy(d->ui, d->pins[i].texture);
         cui_destroy(d->ui);
     }
+    if (d->input) XDestroyWindow(b->dpy, d->input);
     if (d->gc) XFreeGC(b->dpy, d->gc);
     if (d->win) XDestroyWindow(b->dpy, d->win);
     if (d->colormap) XFreeColormap(b->dpy, d->colormap);
@@ -161,6 +162,19 @@ static int desktop_dock_mask(unsigned char *mask, int width, int height,
             mask[(size_t)y * bytes + x/8] |= (unsigned char)(1u << (x%8));
     return 1;
 }
+static void desktop_dock_input_mask(unsigned char *bits, int width, int height, const cui_rect *hit, int count) {
+    int i, x, y, stride=(width+7)/8;
+    memset(bits, 0, (size_t)stride * height);
+    for (i=0; i<count; i++) {
+        int x0=(int)floorf(hit[i].x), x1=(int)ceilf(hit[i].x+hit[i].w);
+        int y0=(int)floorf(hit[i].y), y1=(int)ceilf(hit[i].y+hit[i].h);
+        if (x0<0) x0=0;
+        if (y0<0) y0=0;
+        if (x1>width) x1=width;
+        if (y1>height) y1=height;
+        for(y=y0;y<y1;y++) for(x=x0;x<x1;x++) bits[(size_t)y*stride+x/8] |= 1u<<(x%8);
+    }
+}
 static int desktop_dock_shape(Bar *b, DesktopDock *d, XImage *image) {
     typedef void (*Combine)(Display *, Window, int, int, int, Pixmap, int);
     static void *lib; Combine combine; unsigned char *bits; Pixmap mask;
@@ -173,6 +187,12 @@ static int desktop_dock_shape(Bar *b, DesktopDock *d, XImage *image) {
     mask = XCreateBitmapFromData(b->dpy, d->win, (char *)bits, d->width, DESKTOP_DOCK_HEIGHT); free(bits);
     if (!mask) return 0;
     combine(b->dpy, d->win, 0, 0, 0, mask, 0); XFreePixmap(b->dpy, mask);
+    /* A separate InputOnly window covers full icon hit boxes. */
+    bits = calloc((size_t)stride, DESKTOP_DOCK_HEIGHT); if (!bits) return 0;
+    desktop_dock_input_mask(bits, d->width, DESKTOP_DOCK_HEIGHT, d->hit, d->hit_count);
+    mask = XCreateBitmapFromData(b->dpy, d->input, (char *)bits, d->width, DESKTOP_DOCK_HEIGHT); free(bits);
+    if (!mask) return 0;
+    combine(b->dpy, d->input, 0, 0, 0, mask, 0); XFreePixmap(b->dpy, mask);
     return 1;
 }
 static int desktop_dock_click_valid(const DesktopDock *d) {
@@ -197,10 +217,11 @@ static void desktop_dock_draw(Bar *b, int index) {
     cui_sw_render(b->renderer, &dd, white, d->width, DESKTOP_DOCK_HEIGHT, image->bytes_per_line, CUI_SW_BGRA);
     desktop_dock_alpha((unsigned char *)image->data, white, d->width, DESKTOP_DOCK_HEIGHT, image->bytes_per_line, d->argb);
     free(white);
-    if (!desktop_dock_shape(b, d, image)) { XDestroyImage(image); XUnmapWindow(b->dpy,d->win); d->mapped=0; return; }
+    if (!desktop_dock_shape(b, d, image)) { XDestroyImage(image); XUnmapWindow(b->dpy,d->win); XUnmapWindow(b->dpy,d->input); d->mapped=0; return; }
     XPutImage(b->dpy, d->win, d->gc, image, 0, 0, 0, 0, d->width, DESKTOP_DOCK_HEIGHT);
     XDestroyImage(image); d->dirty = 0;
-    if (!desktop_dock_click_valid(d)) target = None;
+    if (!desktop_dock_click_valid(d)) { target = None; d->launch_index = -1; }
+    if (d->launch_index >= 0 && d->launch_index < d->pin_count) dock_pin_launch(&d->pins[d->launch_index].app);
     if (target) send_command(b, DWM_DOCK_FOCUS_COMMAND, (long)target, p->id);
 }
 static int desktop_dock_shape_available(Bar *b) {
@@ -239,24 +260,27 @@ static void desktop_dock_sync(Bar *b, int index, int refresh) {
         a.event_mask = ExposureMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask | EnterWindowMask | LeaveWindowMask;
         d->win = XCreateWindow(b->dpy,b->root,x,y,width,DESKTOP_DOCK_HEIGHT,0,d->depth,InputOutput,d->visual,
                                CWOverrideRedirect|CWBackPixel|CWBorderPixel|CWEventMask|(d->colormap ? CWColormap : 0),&a);
+        if (d->win) d->input = XCreateWindow(b->dpy,b->root,x,y,width,DESKTOP_DOCK_HEIGHT,0,0,InputOnly,CopyFromParent,
+                                             CWOverrideRedirect|CWEventMask,&a);
         if (d->win) d->gc = XCreateGC(b->dpy,d->win,0,NULL);
         iface = cui_sw_iface(b->renderer); d->ui = cui_create(&(cui_ctx_desc){.renderer=iface,.theme=CUI_THEME_DARK});
-        if (!d->win || !d->gc || !d->ui) { if(d->gc) XFreeGC(b->dpy,d->gc); if(d->win) XDestroyWindow(b->dpy,d->win); if(d->colormap) XFreeColormap(b->dpy,d->colormap); if(d->ui) cui_destroy(d->ui); free(d); return; }
-        style(d->ui); cui_persian_fallback(d->ui); p->dock = d; refresh = 1;
+        if (!d->win || !d->input || !d->gc || !d->ui) { if(d->input) XDestroyWindow(b->dpy,d->input); if(d->gc) XFreeGC(b->dpy,d->gc); if(d->win) XDestroyWindow(b->dpy,d->win); if(d->colormap) XFreeColormap(b->dpy,d->colormap); if(d->ui) cui_destroy(d->ui); free(d); return; }
+        style(d->ui); ui_fonts_setup_override(d->ui, getenv("CUI_BAR_FONT"));
+        d->pin_count = dock_pins_load(d->ui,d->pins); p->dock = d; refresh = 1;
     }
     changed = d->width != width || d->x != x || d->y != y || d->monitor != p->id;
     if (changed) {
-        d->width=width; d->x=x; d->y=y; d->monitor=p->id; refresh=1; XMoveResizeWindow(b->dpy,d->win,x,y,width,DESKTOP_DOCK_HEIGHT);
+        d->width=width; d->x=x; d->y=y; d->monitor=p->id; refresh=1; XMoveResizeWindow(b->dpy,d->win,x,y,width,DESKTOP_DOCK_HEIGHT); XMoveResizeWindow(b->dpy,d->input,x,y,width,DESKTOP_DOCK_HEIGHT);
         if (b->dock_reserve) send_command(b,DWM_DOCK_REGISTER_COMMAND,(long)d->win,p->id);
         d->dirty=1;
     }
     if (refresh) { dock_load(b,p->id,&d->data); desktop_icons_sync(b,d); d->generation++; d->dirty=1; }
     if (p->fullscreen) { if (d->mapped) {
-        XUnmapWindow(b->dpy,d->win);
+        XUnmapWindow(b->dpy,d->win); XUnmapWindow(b->dpy,d->input);
         cui_input_mouse_leave(d->ui); cui_input_focus(d->ui,false);
         d->mapped=0; d->pressed=1; d->generation++; d->mouse_inside=0;
     } }
-    else if (!d->mapped) { d->mapped=1; d->dirty=1; cui_input_focus(d->ui,true); desktop_dock_draw(b,index); d->pressed=0; if (d->mapped) XMapRaised(b->dpy,d->win); }
+    else if (!d->mapped) { d->mapped=1; d->dirty=1; cui_input_focus(d->ui,true); desktop_dock_draw(b,index); d->pressed=0; if (d->mapped) { XMapRaised(b->dpy,d->win); XMapRaised(b->dpy,d->input); } }
 }
 static void desktop_dock_set_enabled(Bar *b, int enabled) {
     int i; b->dock_enabled = !!enabled;

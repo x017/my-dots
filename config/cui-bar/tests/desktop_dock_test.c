@@ -30,6 +30,13 @@ int main(void) {
         d->page=1; for(i=0;i<3;i++) frame(ui,d);
         assert(click(ui,d,d->hit[0])==10+(Window)desktop_dock_capacity(w));
     }
+    { float original;
+      d->width=560; d->page=0; cui_set_viewport(ui,560,DESKTOP_DOCK_HEIGHT,1); cui_set_reduced_motion(ui,false);
+      cui_input_mouse_leave(ui); for(i=0;i<80;i++) frame(ui,d); original=d->hit[0].w;
+      cui_input_mouse_move(ui,d->hit[0].x+d->hit[0].w/2,d->hit[0].y+d->hit[0].h/2);
+      for(i=0;i<80;i++) frame(ui,d);
+      assert(d->hit[0].w > original + 5); cui_set_reduced_motion(ui,true);
+    }
     d->width=120; d->page=0; cui_set_viewport(ui,120,DESKTOP_DOCK_HEIGHT,1);
     for(i=0;i<4;i++) frame(ui,d);
     assert(d->hit_count == desktop_dock_capacity(120));
@@ -56,6 +63,9 @@ int main(void) {
         int mid = (int)(d->hit[1].y + d->hit[1].h / 2);
         assert(!(mask[mid*bytes+gap/8] & (1u<<(gap%8)))); }
       free(white); free(mask); free(pixels); }
+    { unsigned char bits[8]={0}; cui_rect hit={2,1,3,2};
+      desktop_dock_input_mask(bits,8,8,&hit,1);
+      assert((bits[1]&0x1c)==0x1c && !(bits[1]&0x02) && !bits[0] && !bits[3]); }
     { unsigned char black[12]={0,0,0,255, 0,0,0,255, 50,25,0,255};
       unsigned char white[12]={255,255,255,255, 0,0,0,255, 177,152,127,255};
       unsigned char mask[1];
@@ -77,6 +87,18 @@ int main(void) {
       x=(int)(d->hit[0].x+d->hit[0].w/2); y=(int)(d->hit[0].y+d->hit[0].h/2);
       assert(px[(y*560+x)*4]==230 && px[(y*560+x)*4+1]==20 && px[(y*560+x)*4+2]==30);
       cui_image_destroy(ui,d->icons[0].texture); d->icon_count=0; free(px); }
+    { /* A pinned, closed app yields a launch intent. Once a matching window
+       * is open the same CUI item focuses it rather than spawning a duplicate. */
+      d->data.count=0; d->pin_count=1; d->page=0;
+      strcpy(d->pins[0].app.name,"Example"); strcpy(d->pins[0].app.binary,"example");
+      strcpy(d->pins[0].app.desktop,"/tmp/example.desktop");
+      for(i=0;i<5;i++) frame(ui,d);
+      assert(d->hit_count==1 && click(ui,d,d->hit[0])==None && d->launch_index==0);
+      d->data.count=1; d->data.items[0].win=777; strcpy(d->data.items[0].class_name,"example");
+      for(i=0;i<5;i++) frame(ui,d);
+      assert(d->hit_count==1 && click(ui,d,d->hit[0])==777 && d->launch_index==-1);
+      d->pin_count=0;
+    }
     d->pressed=1; d->generation=d->press_generation=7; d->press_page=d->page;
     assert(desktop_dock_click_valid(d)); d->generation++; assert(!desktop_dock_click_valid(d));
     d->press_generation=d->generation; d->page++; assert(!desktop_dock_click_valid(d)); d->pressed=0;

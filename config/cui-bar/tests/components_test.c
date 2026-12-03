@@ -49,15 +49,20 @@ int main(void) {
       mouse(ui, &b, scrub.x + scrub.w * .5f, scrub.y + scrub.h / 2, 0);
       assert(recv(pair[1], &req, sizeof req, MSG_DONTWAIT) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
     }
-    b.calendar_month = (cui_date){2020, 1, 1};
+    b.calendar_selected = (cui_date){2020, 1, 1};
     calendar_frame(ui, &b); calendar_frame(ui, &b);
-    { cui_rect button; cui_date today = cui_date_today();
-      cui_push_id(ui, "month"); button = cui_get_rect(ui, cui_make_id(ui, "Today")); cui_pop_id(ui);
-      assert(button.w > 0 && button.x + button.w <= 400);
-      cui_input_mouse_move(ui, button.x + button.w / 2, button.y + button.h / 2); calendar_frame(ui, &b);
-      cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true); calendar_frame(ui, &b);
-      cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false); calendar_frame(ui, &b);
-      assert(b.calendar_month.year == today.year && b.calendar_month.month == today.month);
+    { cui_rect cal = cui_get_rect(ui, cui_make_id(ui, "calendar-picker")), next;
+      assert(cal.w > 0 && cal.x >= 0 && cal.x + cal.w <= 400 && cal.h > 0);
+      cui_push_id(ui, "calendar-picker"); next = cui_get_rect(ui, cui_make_id(ui, "#next")); cui_pop_id(ui);
+      assert(next.w > 0);
+      cui_input_mouse_move(ui, next.x + next.w/2, next.y + next.h/2); calendar_frame(ui, &b);
+      cui_input_mouse_button(ui,CUI_MOUSE_LEFT,true); calendar_frame(ui,&b);
+      cui_input_mouse_button(ui,CUI_MOUSE_LEFT,false); calendar_frame(ui,&b);
+      /* Select a middle cell after moving from January to February. */
+      cui_input_mouse_move(ui,cal.x+cal.w*.5f,cal.y+cal.h*.55f); calendar_frame(ui,&b);
+      cui_input_mouse_button(ui,CUI_MOUSE_LEFT,true); calendar_frame(ui,&b);
+      cui_input_mouse_button(ui,CUI_MOUSE_LEFT,false); calendar_frame(ui,&b);
+      assert(b.calendar_selected.year==2020 && b.calendar_selected.month==2);
     }
     b.tooltip_width = 390; b.tooltip_height = 160; b.tooltip_kind = TIP_CPU; b.cpu = 25; b.core_count = b.core_seen = 1;
     b.core_load[0] = 25; b.core_id[0] = 0;

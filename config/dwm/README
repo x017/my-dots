@@ -292,8 +292,8 @@ config/dwm, fetch and build the pinned CUI revision (currently commit
     sudo make CUI=1 install
 
 Restart dwm after installation. CUI components use the desktop's Editor Dark
-palette rather than the stock gallery colors. The CUI version uses its built-in proportional fonts;
-DWM_DASHBOARD_FONT may name a font file. Its optional settings buttons launch nm-connection-editor,
+palette rather than the stock gallery colors. The CUI version resolves dwm's
+monospace font with fontconfig; DWM_DASHBOARD_FONT may name a font file. Its optional settings buttons launch nm-connection-editor,
 blueman-manager, and pavucontrol when installed. The standalone CUI build
 remains available for independent testing, but is not needed by the binding.
 Existing autostart files are not changed.

@@ -32,6 +32,7 @@
 #include "../dwm/dashboard_backend.h"
 #include "../dwm/dashboard/desktop_controls.h"
 #include "../dwm/dashboard/persian_font.h"
+#include "../dwm/dashboard/ui_fonts.h"
 #include "island.h"
 #include "notification_live.h"
 #include "album_fetch.h"
@@ -733,7 +734,7 @@ static void open_popup(Bar *b, int page) {
     b->popup_ui = cui_create(&(cui_ctx_desc){ .renderer = iface, .theme = CUI_THEME_DARK });
     if (!b->popup_ui) { XDestroyWindow(b->dpy, b->popup); b->popup = None; return; }
     style(b->popup_ui); b->popup_frame_at = 0;
-    cui_persian_fallback(b->popup_ui);
+    ui_fonts_setup_override(b->popup_ui, getenv("CUI_BAR_FONT"));
     b->popup_width = width; b->popup_height = height; b->popup_monitor = p->id;
     b->card_mouse_down = b->card_seek_valid = 0;
     memset(&popup_state, 0, sizeof popup_state); popup_state.page = page == 5 || page == 7 ? 4 : page;
@@ -745,17 +746,16 @@ static void open_popup(Bar *b, int page) {
     cui_input_focus(b->popup_ui, true);
 }
 static void calendar_page(cui_ctx *ui, Bar *b) {
-    cui_row(ui, .width = CUI_FILL, .gap = 8, .align = CUI_ALIGN_CENTER) {
-        cui_text(ui, weather_icon(&b->weather), .font = CUI_FONT_ICONS, .size = 16, .color = CUI_COLOR_INFO);
-        if (b->weather.available) cui_textf(ui, "%.1f °C · %s%s", b->weather.temperature, weather_description(b->weather.code), b->weather.stale ? " · cached" : "");
-        else if (b->weather.invalid) cui_secondary(ui, "Weather location is invalid.");
-        else if (b->weather.configured) cui_secondary(ui, "Weather unavailable or loading.");
-        else cui_secondary(ui, "Weather is off until a location is configured.");
-    }
-    /* The widget owns navigation; the displayed month and selected day are
-     * stored per popup rather than shared across bar instances. */
-    cui_month_calendar(ui, "month", &b->calendar_month, NULL, 0,
-                       .selected = &b->calendar_selected);
+    time_t now = time(NULL); struct tm tm; char clock[16], date[80];
+    localtime_r(&now, &tm); strftime(clock, sizeof clock, "%H:%M", &tm);
+    strftime(date, sizeof date, "%A, %d %B %Y", &tm);
+    cui_dot_display(ui, clock, .pitch = 3, .color = CUI_COLOR_INFO);
+    cui_text(ui, date, .font = CUI_FONT_MEDIUM, .size = 12, .color = CUI_COLOR_TEXT_SECONDARY);
+    (void)cui_calendar(ui, "calendar-picker", &b->calendar_selected);
+    if (b->weather.available)
+        cui_textf(ui, "%.1f °C · %s%s", b->weather.temperature, weather_description(b->weather.code), b->weather.stale ? " · cached" : "");
+    else if (b->weather.invalid) cui_secondary(ui, "Weather location is invalid.");
+    else if (b->weather.configured) cui_secondary(ui, "Weather unavailable or loading.");
     cui_text(ui, "Calendar events are not connected.", .size = 10, .color = CUI_COLOR_TEXT_SECONDARY);
 }
 /* Dunst history can expose a file path, but not raw image-data. Cache each
@@ -1505,7 +1505,7 @@ static void hover_panel(Bar *b, int index, int x) {
     iface = cui_sw_iface(b->renderer); b->tooltip_ui = cui_create(&(cui_ctx_desc){.renderer = iface, .theme = CUI_THEME_DARK});
     if (!b->tooltip_ui) { close_tooltip(b); use_panel(b, 0); return; }
     style(b->tooltip_ui); b->tooltip_frame_at = 0;
-    cui_persian_fallback(b->tooltip_ui);
+    ui_fonts_setup_override(b->tooltip_ui, getenv("CUI_BAR_FONT"));
     if (kind == TIP_CLOCK) b->calendar_month = b->calendar_selected = (cui_date){0};
     XMapRaised(b->dpy, b->tooltip); if (!draw_tooltip(b)) close_tooltip(b);
     use_panel(b, 0);
@@ -1609,7 +1609,7 @@ int main(void) {
     b.dock_reserve = !getenv("CUI_DOCK_RESERVE") || strcmp(getenv("CUI_DOCK_RESERVE"), "0");
     b.worker_fd = b.island_fd = b.live_fd = b.album_fd = b.weather_fd = -1; b.cpu = b.memory = b.temperature = b.battery = -1;
     b.tag_count = 9; strcpy(b.clock, "--:--"); strcpy(b.language, "--");
-    signal(SIGINT, terminate); signal(SIGTERM, terminate); signal(SIGCHLD, SIG_IGN); signal(SIGPIPE, SIG_IGN);
+    signal(SIGINT, terminate); signal(SIGTERM, terminate); signal(SIGCHLD, SIG_DFL); signal(SIGPIPE, SIG_IGN);
     b.dpy = XOpenDisplay(NULL);
     if (!b.dpy) { fprintf(stderr, "cui-bar: cannot open X display\n"); return 1; }
     fcntl(ConnectionNumber(b.dpy), F_SETFD, FD_CLOEXEC);
@@ -1640,14 +1640,10 @@ int main(void) {
     if (!b.ui) { fprintf(stderr, "cui-bar: CUI initialization failed\n"); result = 1; goto cleanup; }
     b.clock_ui = cui_create(&(cui_ctx_desc){ .renderer = iface, .theme = CUI_THEME_DARK });
     if (b.clock_ui) cui_theme_get(b.clock_ui)->colors[CUI_TOKEN_BACKGROUND] = CUI_RGB(0x121417);
-    {
-        const char *font = getenv("CUI_BAR_FONT");
-        if (font && *font) {
-            cui_font id = cui_font_load_file(b.ui, font);
-            if (id >= 0) cui_font_set_role(b.ui, CUI_FONT_MONO, id);
-        }
-    }
-    cui_persian_fallback(b.ui);
+    /* Resolve and cache both fontconfig faces before auto-reaping children;
+     * the command runner must be able to wait for fc-match. */
+    ui_fonts_setup_override(b.ui, getenv("CUI_BAR_FONT"));
+    signal(SIGCHLD, SIG_IGN);
     if (!acquire_tray(&b)) { result = 1; goto cleanup; }
     XSelectInput(b.dpy, b.root, PropertyChangeMask | StructureNotifyMask);
     read_workspace(&b);
