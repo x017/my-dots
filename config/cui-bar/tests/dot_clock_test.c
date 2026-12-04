@@ -3,6 +3,11 @@
 #include "../bar.c"
 #undef main
 #include <assert.h>
+#define DOT_CLOCK_WIDTH 62
+#define DOT_CLOCK_HEIGHT 14
+static void clock_dot_frame(cui_ctx *ui, const char *clock) {
+    cui_begin_frame(ui, .016f); cui_dot_display(ui, clock, .pitch = 2, .width = CUI_FILL, .color = CUI_RGB(0xe9eff6)); cui_end_frame(ui);
+}
 int main(void) {
     unsigned char before[DOT_CLOCK_WIDTH*DOT_CLOCK_HEIGHT*4], after[sizeof before]; int i, lit=0;
     cui_sw_renderer *r=cui_sw_create(); cui_ctx *ui=cui_create(&(cui_ctx_desc){.renderer=cui_sw_iface(r),.theme=CUI_THEME_DARK});

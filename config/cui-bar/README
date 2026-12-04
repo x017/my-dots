@@ -39,6 +39,11 @@ unless an X11 tray already exists or DWM_NO_CUI_BAR=1 is set. You can instead
 run `cui-bar` manually. It refuses to steal an existing tray's selection.
 Existing autostart files are not changed. Stop an old tray/bar before testing.
 
+The bar uses compact CUI buttons, text and icon widgets, an artwork avatar and
+the dot display, styled for this desktop. Each monitor has its own input state;
+the XEmbed tray remains a native X11 tray. Right-click and scroll shortcuts
+continue to work alongside the CUI controls.
+
 The bar shows temperature, CPU, memory used in GiB, battery, workspace numbers,
 volume, network state and connected Wi-Fi name, Bluetooth state, clock, XEmbed
 tray icons, language, and lock. Hover over the stats or status modules for
@@ -69,8 +74,8 @@ control; failed player commands are reported in the bar's stderr. Local
 PNG/JPEG artwork is loaded directly;
 HTTPS artwork is fetched asynchronously with `curl` into a private temporary
 directory, with a size and timeout limit, and removed afterward. HTTP and other
-URI schemes are not fetched. If artwork or `curl` is unavailable, initials
-are shown instead. Long titles scroll, and the small bars animate while playing. Notification alerts briefly replace the track text for
+URI schemes are not fetched. If artwork or `curl` is unavailable, a music
+icon is shown instead. Long track titles scroll in the bar. Notification alerts briefly replace the track text for
 three seconds before it returns. Clicking the bell or track opens a panel with media
 controls and recent notifications directly beneath the island (or right-aligned
 when the island does not fit). The island worker polls roughly every 500 ms,

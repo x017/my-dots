@@ -70,7 +70,7 @@ typedef struct {
 typedef struct { Window win; int selected, urgent; char title[160], class_name[96]; } DockItem;
 typedef struct { DockItem items[DWM_DOCK_MAX_WINDOWS]; int available, count, truncated; } DockData;
 typedef struct { Window win; int mapped; } TrayIcon;
-typedef struct { Window win; int id, x, y, width, height, mapped, fullscreen; unsigned long active, occupied, urgent; } Panel;
+typedef struct { Window win; int id, x, y, width, height, mapped, fullscreen; unsigned long active, occupied, urgent; cui_ctx *ui; } Panel;
 typedef struct {
     Display *dpy;
     int screen, width;
@@ -91,7 +91,7 @@ typedef struct {
     TrayIcon icons[MAX_ICONS];
     int count, tray_width;
     cui_sw_renderer *renderer;
-    cui_ctx *ui, *clock_ui;
+    cui_ctx *ui;
     Window popup, popup_previous_focus; int popup_previous_revert;
     int popup_width, popup_height, popup_page, popup_dirty, popup_calendar, popup_notifications, popup_user, popup_keymap, popup_dock, popup_monitor;
     cui_date calendar_month, calendar_selected;
@@ -464,6 +464,7 @@ static int panel_index(Bar *b, Window w) {
 }
 static void close_popup(Bar *b);
 static void close_tooltip(Bar *b);
+static void style(cui_ctx *ui);
 /* Accept the old geometry-only protocol too, so upgrading the bar first is safe. */
 static int workspace_header(const unsigned long *v, unsigned long n, int *count, int *stride) {
     if (n < 3 || (v[0] != 2 && v[0] != 3)) return 0;
@@ -489,8 +490,14 @@ static void read_workspace(Bar *b) {
             if (is_new) {
                 XSetWindowAttributes attr;
                 p->mapped = 0;
+                p->ui = cui_create(&(cui_ctx_desc){.renderer = cui_sw_iface(b->renderer), .theme = CUI_THEME_DARK});
+                if (p->ui) {
+                    style(p->ui); cui_theme_get(p->ui)->control_sm = 22;
+                    cui_theme_get(p->ui)->text_sm = 11; cui_theme_get(p->ui)->radius_control = 6;
+                    ui_fonts_setup_override(p->ui, getenv("CUI_BAR_FONT"));
+                }
                 attr.override_redirect = True; attr.background_pixel = BlackPixel(b->dpy, b->screen);
-                attr.event_mask = ExposureMask | ButtonPressMask | PointerMotionMask | EnterWindowMask | LeaveWindowMask;
+                attr.event_mask = ExposureMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask | EnterWindowMask | LeaveWindowMask;
                 p->win = XCreateWindow(b->dpy, b->root, 0, 0, 1, HEIGHT, 0, DefaultDepth(b->dpy, b->screen),
                                        InputOutput, DefaultVisual(b->dpy, b->screen), CWOverrideRedirect | CWBackPixel | CWEventMask, &attr);
             }
@@ -505,13 +512,20 @@ static void read_workspace(Bar *b) {
             if (p->fullscreen) {
                 if (b->popup && b->popup_monitor == p->id) close_popup(b);
                 if (b->tooltip && b->tooltip_panel == i) close_tooltip(b);
-                if (p->mapped) { XUnmapWindow(b->dpy, p->win); p->mapped = 0; }
+                if (p->mapped) {
+                    if (p->ui) { cui_input_mouse_leave(p->ui); cui_input_mouse_button(p->ui, CUI_MOUSE_LEFT, false); }
+                    XUnmapWindow(b->dpy, p->win); p->mapped = 0;
+                }
             } else if (!p->mapped) {
                 XMapRaised(b->dpy, p->win); p->mapped = 1;
             }
             if (is_new || old_id != p->id || was_uninitialized || old_x != p->x || old_y != p->y || old_width != p->width) send_command(b, 2, (long)p->win, p->id);
         }
-        for (i = count; i < b->panel_count; i++) XDestroyWindow(b->dpy, b->panels[i].win);
+        for (i = count; i < b->panel_count; i++) {
+            XDestroyWindow(b->dpy, b->panels[i].win);
+            if (b->panels[i].ui) cui_destroy(b->panels[i].ui);
+            b->panels[i].ui = NULL;
+        }
         b->panel_count = count;
         use_panel(b, 0); position_icons(b);
     }
@@ -1132,35 +1146,6 @@ static int notification_popup_x(const Bar *b, int width) {
     if (x > b->width - width) x = b->width - width;
     return x;
 }
-static void label(cui_ctx *ui, int x, int y, int size, cui_color color, const char *text) {
-    cui_draw_text(ui, CUI_FONT_MONO, size, (cui_vec2){x, y}, color, text, -1);
-}
-static void icon(cui_ctx *ui, int x, int y, int size, cui_color color, const char *glyph) {
-    cui_draw_text(ui, CUI_FONT_ICONS, size, (cui_vec2){x, y}, color, glyph, -1);
-}
-/* One-line controls share a single dock surface, while keeping separate hit areas. */
-static void dock_cell(cui_ctx *ui, int x, int w, const char *glyph, const char *value, cui_color accent) {
-    char fitted[256]; size_t len;
-    icon(ui, x + 6, 7, 13, accent, glyph);
-    cui_push_clip(ui, (cui_rect){x + 23, 4, w - 25, HEIGHT - 8});
-    snprintf(fitted, sizeof fitted, "%s", value);
-    len = strlen(fitted);
-    if (cui_measure_text(ui, CUI_FONT_MONO, 11, fitted, -1).width > w - 25) {
-        while (len > 0 && cui_measure_text(ui, CUI_FONT_MONO, 11, fitted, -1).width +
-               cui_measure_text(ui, CUI_FONT_MONO, 11, "...", -1).width > w - 25) {
-            do { len--; } while (len > 0 && ((unsigned char)fitted[len] & 0xc0) == 0x80);
-            fitted[len] = 0;
-        }
-        if (len + 3 < sizeof fitted) strcat(fitted, "...");
-    }
-    label(ui, x + 23, 8, 11, CUI_RGB(0xadbac7), fitted);
-    cui_pop_clip(ui);
-}
-static void divider(cui_ctx *ui, int x) {
-    cui_draw_rect(ui, (cui_rect){x, 8, 1, 12}, CUI_CORNERS(0), CUI_RGB(0x2d3035));
-}
-/* Prefer the active Wi-Fi SSID even when a wired link is also present.
- * Keep the string intact; the drawing clip handles long and UTF-8 names. */
 static const char *network_label(const Bar *b) {
     int i;
     if (!b->network_available) return "--";
@@ -1171,123 +1156,156 @@ static const char *network_label(const Bar *b) {
     }
     return b->ethernet ? "Ethernet" : "Offline";
 }
-/* Repeat the text after a gap, so it travels in one direction without a jump. */
-#define ISLAND_MARQUEE_GAP 32.0f
-static float island_marquee_offset(float cycle, double now) {
-    if (cycle <= 0) return 0;
-    return (float)fmod(now * 22.0, cycle);
+/* Small genuine CUI controls, sized to the existing bar and tray geometry. */
+enum { BAR_NONE, BAR_DASHBOARD, BAR_AUDIO, BAR_NETWORK, BAR_BLUETOOTH, BAR_LANGUAGE,
+       BAR_CLOCK, BAR_LOCK, BAR_ISLAND, BAR_PREVIOUS, BAR_TOGGLE, BAR_NEXT, BAR_TAG_BASE = 100 };
+static void bar_space(cui_ctx *ui, float width) {
+    if (width > 0) cui_box(ui, .width = CUI_PX(width), .height = CUI_PX(1)) { }
 }
-/* Center island stays inside the free interval between the rails. */
-static void paint_island(cui_ctx *ui, const Bar *b, Layout l) {
-    int x = l.island, w = l.island_width, text_left, text_width, controls;
-    char text[512]; cui_color white = CUI_RGB(0xe9eff6), muted = CUI_RGB(0x8a949e);
-    double now = island_now();
-    if (!w) return;
-    cui_draw_rect_border(ui, (cui_rect){x, 2, w, 24}, CUI_CORNERS(12), CUI_RGB(0x181a1e), CUI_RGB(0x2d3035), 1);
-    icon(ui, x + 7, 7, 13, b->island.notifications_available ? white : muted, CUI_ICON_BELL);
-    if (b->island.notifications_available && (b->island.active_count || b->island.history_count) && w >= 120) {
-        int count = b->island.active_count ? b->island.active_count : b->island.history_count;
-        snprintf(text, sizeof text, "%d", count > 99 ? 99 : count);
-        label(ui, x + 23, 8, 10, white, text);
-    }
-    if (w < 100) return;
-    controls = x + w - 62;
-    icon(ui, controls, 8, 12, b->island.player_available ? white : muted, CUI_ICON_SKIP_BACK);
-    icon(ui, controls + 20, 7, 14, b->island.player_available ? white : muted, b->island.playing ? CUI_ICON_PAUSE : CUI_ICON_PLAY);
-    icon(ui, controls + 41, 8, 12, b->island.player_available ? white : muted, CUI_ICON_SKIP_FORWARD);
-    text_left = x + (w >= 120 ? 45 : 27);
-    if (w >= 190 && b->album_texture && b->island.player_available) {
-        cui_draw_image(ui, b->album_texture, (cui_rect){text_left, 5, 18, 18}, (cui_rect){0, 0, 1, 1}, CUI_CORNERS(4), CUI_RGB(0xffffff));
-        text_left += 23;
-    }
-    if (w >= 160 && b->island.player_available && b->island.playing) {
-        int i, tick = (int)(now * 8);
-        for (i = 0; i < 3; i++) {
-            int h = 3 + ((tick + i * 3) % 5);
-            cui_draw_rect(ui, (cui_rect){text_left + i * 3, 18 - h, 2, h}, CUI_CORNERS(1), white);
-        }
-        text_left += 13;
-    }
-    text_width = controls - text_left - 6;
-    if (text_width < 12) return;
-    if (b->island_notice_until > now && b->island_live && b->live_seen)
-        snprintf(text, sizeof text, "%s: %s", b->live_notice.app[0] ? b->live_notice.app : "Notification", b->live_notice.title);
-    else if (b->island_notice_until > now && b->island_live) snprintf(text, sizeof text, "New notification");
-    else if (b->island_notice_until > now && b->island.notice_count)
-        snprintf(text, sizeof text, "%s: %s", b->island.notices[0].app[0] ? b->island.notices[0].app : "Notification", b->island.notices[0].title);
-    else if (b->island.player_available)
-        snprintf(text, sizeof text, "%s%s%s", b->island.artist, b->island.artist[0] ? "  /  " : "", b->island.title);
-    else snprintf(text, sizeof text, "%s", b->island.notifications_available ? "No music playing" : "No player / Dunst");
-    {
-        float full = cui_measure_text(ui, CUI_FONT_MONO, 11, text, -1).width;
-        float offset = 0, cycle = full + ISLAND_MARQUEE_GAP;
-        int scrolling = full > text_width && (b->island.playing || b->island_notice_until > now);
-        if (scrolling) offset = island_marquee_offset(cycle, now);
-        cui_push_clip(ui, (cui_rect){text_left, 4, text_width, HEIGHT - 8});
-        cui_draw_text(ui, CUI_FONT_MONO, 11, (cui_vec2){text_left - offset, 8}, white, text, -1);
-        if (scrolling) cui_draw_text(ui, CUI_FONT_MONO, 11, (cui_vec2){text_left - offset + cycle, 8}, white, text, -1);
-        cui_pop_clip(ui);
+static void bar_metric(cui_ctx *ui, float width, const char *glyph, const char *value, cui_color color) {
+    cui_row(ui, .width = CUI_PX(width), .height = CUI_PX(22), .align = CUI_ALIGN_CENTER, .gap = 4, .pad_x = 3, .clip = true) {
+        cui_icon(ui, glyph, 12, CUI_COLOR_INFO);
+        cui_text(ui, value, .font = CUI_FONT_MONO, .size = 11, .color = color, .nowrap = true);
     }
 }
-static void paint(cui_ctx *ui, cui_rect r, void *user) {
-    Bar *b = *(Bar **)user; Layout l = layout(b); int i; char text[160];
-    cui_color fg = CUI_RGB(0xadbac7), muted = CUI_RGB(0x8a949e), blue = CUI_RGB(0x7fa8c9), white = CUI_RGB(0xe9eff6);
-    (void)r;
-    cui_draw_rect_border(ui, (cui_rect){0, 0, (float)b->width, HEIGHT}, CUI_CORNERS(RADIUS), CUI_RGB(0x090b0d), CUI_RGB(0x2d3035), 1);
-    if (l.tags + b->tag_count * 28 <= l.tray - 4) {
-        /* A single workspace rail, with a clear selected capsule and occupancy dots. */
-        cui_draw_rect(ui, (cui_rect){l.tags - 3, 3, b->tag_count * 28 + 3, 22}, CUI_CORNERS(8), CUI_RGB(0x121417));
-        for (i = 0; i < b->tag_count; i++) {
-            int x = l.tags + i * 28; unsigned long mask = 1ul << i;
-            if (b->active & mask) cui_draw_rect(ui, (cui_rect){x + 2, 5, 23, 18}, CUI_CORNERS(7), CUI_RGB(0x2d3035));
-            else if (b->occupied & mask) cui_draw_circle(ui, (cui_vec2){x + 14, 22}, 1.3f, blue);
-            snprintf(text, sizeof text, "%d", i + 1);
-            label(ui, x + 10, 7, 11, b->urgent & mask ? CUI_RGB(0xb86a6a) : b->active & mask ? white : b->occupied & mask ? fg : muted, text);
+static int bar_status_button(cui_ctx *ui, const char *id, const char *glyph, const char *value, float width) {
+    int pressed = 0;
+    cui_box(ui, .dir = CUI_STACK, .width = CUI_PX(width), .height = CUI_PX(22),
+            .align = CUI_ALIGN_CENTER, .justify = CUI_JUSTIFY_CENTER, .clip = true) {
+        if (cui_button(ui, id, .variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM, .width = CUI_PX(width))) pressed = 1;
+        cui_row(ui, .width = CUI_PX(width), .height = CUI_PX(22), .align = CUI_ALIGN_CENTER,
+                .pad_x = 5, .gap = 4, .clip = true) {
+            cui_icon(ui, glyph, 13, CUI_COLOR_INFO);
+            cui_text(ui, value, .width = CUI_FILL, .size = 11, .nowrap = true, .color = CUI_COLOR_TEXT_SECONDARY);
         }
     }
-    if (l.stats) {
-        int x = l.tags + b->tag_count * 28 + 22;
-        /* Telemetry reads like a compact instrument strip rather than stacked labels. */
-        cui_draw_rect(ui, (cui_rect){x - 5, 3, 295 + (l.weather ? 75 : 0), 22}, CUI_CORNERS(8), CUI_RGB(0x121417));
-        icon(ui, x + 3, 8, 12, blue, CUI_ICON_CPU);
-        if (b->cpu >= 0) snprintf(text, sizeof text, "%d%%", b->cpu); else strcpy(text, "--");
-        label(ui, x + 20, 8, 11, fg, text); divider(ui, x + 69);
-        icon(ui, x + 78, 8, 12, blue, CUI_ICON_DATABASE);
-        if (b->memory_total_kb) snprintf(text, sizeof text, "%.1fG", b->memory_used_kb / 1048576.0); else strcpy(text, "--");
-        label(ui, x + 95, 8, 11, fg, text); divider(ui, x + 144);
-        icon(ui, x + 153, 8, 12, blue, CUI_ICON_ACTIVITY);
-        if (b->temperature >= 0) snprintf(text, sizeof text, "%d C", b->temperature); else strcpy(text, "-- C");
-        label(ui, x + 170, 8, 11, fg, text);
-        if (b->battery >= 0) {
-            divider(ui, x + 219); icon(ui, x + 228, 8, 12, blue, CUI_ICON_BATTERY);
-            snprintf(text, sizeof text, "%d%%", b->battery);
-            label(ui, x + 245, 8, 11, b->battery <= 15 ? CUI_RGB(0xb86a6a) : fg, text);
+    return pressed;
+}
+/* Scroll by whole UTF-8 characters while the text is too wide. The CUI
+ * button keeps a stable ID as its visible text moves. */
+static const char *bar_scroll_text(cui_ctx *ui, const char *text, float width, double now, int animate) {
+    size_t count = 0, step; const char *p;
+    if (!animate || width <= 0 || cui_measure_text(ui, CUI_FONT_BODY, 11, text, -1).width <= width) return text;
+    for (p = text; *p; p++) if (((unsigned char)*p & 0xc0) != 0x80) count++;
+    if (!count) return text;
+    step = (size_t)(now * 3.0) % (count + 10);
+    if (step < 5 || step >= count + 5) return text;
+    step -= 5;
+    p = text;
+    while (*p && step) { p++; if (((unsigned char)*p & 0xc0) != 0x80) step--; }
+    return p;
+}
+static int bar_frame(cui_ctx *ui, Bar *b) {
+    Layout l = layout(b); int action = BAR_NONE, x = 0, i; char text[512], label[560], fitted[512];
+    cui_color fg = CUI_COLOR_TEXT_SECONDARY;
+    cui_row(ui, .width = CUI_FILL, .height = CUI_FILL, .align = CUI_ALIGN_CENTER,
+            .bg = CUI_COLOR_BACKGROUND, .clip = true) {
+        if (l.tags + b->tag_count * 28 <= l.tray - 4) {
+            bar_space(ui, l.tags); x = l.tags;
+            for (i = 0; i < b->tag_count; i++) {
+                unsigned long mask = 1ul << i;
+                snprintf(label, sizeof label, "%d###workspace%d", i + 1, i + 1);
+                if (cui_button(ui, label, .variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM,
+                               .width = CUI_PX(28), .selected = !!(b->active & mask),
+                               .color = b->urgent & mask ? CUI_COLOR_DANGER : b->occupied & mask ? CUI_COLOR_FOREGROUND : CUI_COLOR_TEXT_MUTED))
+                    action = BAR_TAG_BASE + i;
+                x += 28;
+            }
         }
-        if (l.weather) {
-            divider(ui, x + 294); icon(ui, x + 302, 8, 12, blue, weather_icon(&b->weather));
-            if (b->weather.available) snprintf(text, sizeof text, "%.0f C%s", b->weather.temperature, b->weather.stale ? "*" : "");
-            else strcpy(text, "-- C");
-            label(ui, x + 319, 8, 11, fg, text);
+        if (l.stats) {
+            int sx = l.tags + b->tag_count * 28 + 22;
+            bar_space(ui, sx - x); x = sx;
+            if (b->cpu >= 0) snprintf(text, sizeof text, "%d%%", b->cpu); else strcpy(text, "--");
+            bar_metric(ui, 75, CUI_ICON_CPU, text, fg);
+            if (b->memory_total_kb) snprintf(text, sizeof text, "%.1fG", b->memory_used_kb / 1048576.0); else strcpy(text, "--");
+            bar_metric(ui, 75, CUI_ICON_DATABASE, text, fg);
+            if (b->temperature >= 0) snprintf(text, sizeof text, "%d C", b->temperature); else strcpy(text, "-- C");
+            bar_metric(ui, 75, CUI_ICON_ACTIVITY, text, fg);
+            if (b->battery >= 0) { snprintf(text, sizeof text, "%d%%", b->battery); bar_metric(ui, 70, CUI_ICON_BATTERY, text, b->battery <= 15 ? CUI_COLOR_DANGER : fg); }
+            else bar_space(ui, 70);
+            x += 295;
+            if (l.weather) {
+                if (b->weather.available) snprintf(text, sizeof text, "%.0f C%s", b->weather.temperature, b->weather.stale ? "*" : ""); else strcpy(text, "-- C");
+                bar_metric(ui, 75, weather_icon(&b->weather), text, fg); x += 75;
+            }
+        }
+        if (l.island_width) {
+            int body = l.island_width - (l.island_width >= 100 ? 66 : 0);
+            double now = island_now();
+            bar_space(ui, l.island - x); x = l.island;
+            if (b->island_notice_until > now && b->island_live && b->live_seen)
+                snprintf(text, sizeof text, "%s: %s", b->live_notice.app[0] ? b->live_notice.app : "Notification", b->live_notice.title);
+            else if (b->island_notice_until > now && b->island_live) strcpy(text, "New notification");
+            else if (b->island_notice_until > now && b->island.notice_count)
+                snprintf(text, sizeof text, "%s: %s", b->island.notices[0].app[0] ? b->island.notices[0].app : "Notification", b->island.notices[0].title);
+            else if (b->island.player_available) snprintf(text, sizeof text, "%s%s%s", b->island.artist, b->island.artist[0] ? " / " : "", b->island.title);
+            else strcpy(text, b->island.notifications_available ? "No music playing" : "No player / Dunst");
+            cui_row(ui, .width = CUI_PX(l.island_width), .height = CUI_PX(24), .align = CUI_ALIGN_CENTER,
+                    .bg = CUI_COLOR_SURFACE_RAISED, .radius = 8, .clip = true) {
+                cui_box(ui, .dir = CUI_STACK, .width = CUI_PX(body), .height = CUI_PX(22),
+                        .align = CUI_ALIGN_CENTER, .justify = CUI_JUSTIFY_CENTER, .clip = true) {
+                    if (cui_button(ui, "###island-open", .variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM,
+                                   .width = CUI_PX(body))) action = BAR_ISLAND;
+                    cui_row(ui, .width = CUI_PX(body), .height = CUI_PX(22), .align = CUI_ALIGN_CENTER,
+                            .pad_x = 5, .gap = 5, .clip = true) {
+                        if (body >= 75 && b->album_texture && b->island.player_available)
+                            cui_avatar(ui, b->island.title, .size = 18, .image = b->album_texture, .square = true);
+                        else cui_icon(ui, (b->island.active_count || b->island_notice_until > now) ? CUI_ICON_BELL : CUI_ICON_MUSIC, 13, CUI_COLOR_INFO);
+                        if (body >= 50) {
+                            int count = b->island.active_count ? b->island.active_count : b->island.history_count;
+                            if (b->island.notifications_available && count > 0) {
+                                snprintf(fitted, sizeof fitted, "%d · %.480s", count > 99 ? 99 : count, text);
+                                cui_text(ui, bar_scroll_text(ui, fitted, body - 28, now, b->island.playing || b->island_notice_until > now),
+                                         .width = CUI_FILL, .size = 11, .nowrap = true, .color = CUI_COLOR_TEXT_SECONDARY);
+                            } else cui_text(ui, bar_scroll_text(ui, text, body - 28, now, b->island.playing || b->island_notice_until > now),
+                                            .width = CUI_FILL, .size = 11, .nowrap = true, .color = CUI_COLOR_TEXT_SECONDARY);
+                        }
+                    }
+                }
+                if (l.island_width >= 100) {
+                    cui_push_id(ui, "bar-player");
+                    if (cui_icon_button(ui, CUI_ICON_SKIP_BACK, .size = CUI_SIZE_SM, .disabled = !b->island.player_available)) action = BAR_PREVIOUS;
+                    if (cui_icon_button(ui, b->island.playing ? CUI_ICON_PAUSE : CUI_ICON_PLAY, .size = CUI_SIZE_SM, .disabled = !b->island.player_available)) action = BAR_TOGGLE;
+                    if (cui_icon_button(ui, CUI_ICON_SKIP_FORWARD, .size = CUI_SIZE_SM, .disabled = !b->island.player_available)) action = BAR_NEXT;
+                    cui_pop_id(ui);
+                }
+            }
+            x += l.island_width;
+        }
+        if (l.dashboard >= x) {
+            bar_space(ui, l.dashboard - x);
+            cui_row(ui, .width = CUI_PX(32), .justify = CUI_JUSTIFY_CENTER, .align = CUI_ALIGN_CENTER) {
+                if (cui_icon_button(ui, CUI_ICON_LAYOUT_DASHBOARD, .size = CUI_SIZE_SM, .color = CUI_COLOR_INFO)) action = BAR_DASHBOARD;
+            }
+            bar_space(ui, 4);
+            if (b->snapshot.audio_available) { if (b->snapshot.muted) strcpy(text, "MUTE"); else snprintf(text, sizeof text, "%d%%", b->snapshot.volume); } else strcpy(text, "--");
+            if (bar_status_button(ui, "###audio", b->snapshot.muted ? CUI_ICON_VOLUME_X : CUI_ICON_VOLUME_2, text, 62)) action = BAR_AUDIO;
+            bar_space(ui, 4);
+            if (bar_status_button(ui, "###network", b->snapshot.wifi_device[0] ? CUI_ICON_WIFI : CUI_ICON_GLOBE,
+                                  network_label(b), l.network_width)) action = BAR_NETWORK;
+            bar_space(ui, 4);
+            if (!b->snapshot.bluetooth_available) strcpy(text, "--"); else if (!b->snapshot.bluetooth_enabled) strcpy(text, "OFF");
+            else { int connected = 0; for (i = 0; i < b->snapshot.devices_count; i++) connected += b->snapshot.devices[i].connected;
+                   if (connected) snprintf(text, sizeof text, "%d", connected); else strcpy(text, "ON"); }
+            if (bar_status_button(ui, "###bluetooth", CUI_ICON_LINK, text, 54)) action = BAR_BLUETOOTH;
+            bar_space(ui, 4);
+            snprintf(label, sizeof label, "%s###language", b->language);
+            cui_row(ui, .width = CUI_PX(34), .clip = true) {
+                if (cui_button(ui, label, .variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM, .width = CUI_PX(34))) action = BAR_LANGUAGE;
+            }
+            bar_space(ui, 4);
+            cui_box(ui, .dir = CUI_STACK, .width = CUI_PX(CLOCK_CELL_WIDTH), .height = CUI_PX(22),
+                    .align = CUI_ALIGN_CENTER, .justify = CUI_JUSTIFY_CENTER) {
+                if (cui_button(ui, "###clock", .variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM, .width = CUI_PX(CLOCK_CELL_WIDTH))) action = BAR_CLOCK;
+                cui_dot_display(ui, b->clock, .pitch = 2, .width = CUI_PX(62), .color = CUI_COLOR_FOREGROUND);
+            }
+            bar_space(ui, 4);
+            cui_row(ui, .width = CUI_PX(28), .justify = CUI_JUSTIFY_CENTER, .align = CUI_ALIGN_CENTER) {
+                if (cui_icon_button(ui, CUI_ICON_LOCK, .size = CUI_SIZE_SM)) action = BAR_LOCK;
+            }
         }
     }
-    paint_island(ui, b, l);
-    /* A unified status dock with subtle separators keeps click targets distinct. */
-    cui_draw_rect(ui, (cui_rect){l.dashboard - 2, 3, l.lock + 28 - l.dashboard + 2, 22}, CUI_CORNERS(8), CUI_RGB(0x121417));
-    icon(ui, l.dashboard + 9, 7, 14, blue, CUI_ICON_LAYOUT_DASHBOARD);
-    divider(ui, l.audio - 2); divider(ui, l.network - 2); divider(ui, l.bluetooth - 2);
-    divider(ui, l.language - 2); divider(ui, l.clock - 2); divider(ui, l.lock - 2);
-    if (b->snapshot.audio_available) { if (b->snapshot.muted) strcpy(text, "MUTE"); else snprintf(text, sizeof text, "%d%%", b->snapshot.volume); } else strcpy(text, "--");
-    dock_cell(ui, l.audio, 62, b->snapshot.muted ? CUI_ICON_VOLUME_X : CUI_ICON_VOLUME_2, text, blue);
-    dock_cell(ui, l.network, l.network_width, b->snapshot.wifi_device[0] ? CUI_ICON_WIFI : CUI_ICON_GLOBE, network_label(b),
-              b->ethernet || b->snapshot.wifi_device[0] ? blue : muted);
-    if (!b->snapshot.bluetooth_available) strcpy(text, "--"); else if (!b->snapshot.bluetooth_enabled) strcpy(text, "OFF");
-    else { int connected = 0; for (i = 0; i < b->snapshot.devices_count; i++) connected += b->snapshot.devices[i].connected;
-        if (connected) snprintf(text, sizeof text, "%d", connected); else strcpy(text, "ON"); }
-    dock_cell(ui, l.bluetooth, 54, CUI_ICON_LINK, text, b->snapshot.bluetooth_enabled ? blue : muted);
-    label(ui, l.language + 5, 8, 11, muted, b->language);
-    icon(ui, l.clock + 5, 8, 12, blue, CUI_ICON_CLOCK);
-    label(ui, l.clock + 22, 8, 11, white, b->clock);
-    icon(ui, l.lock + 7, 7, 14, muted, CUI_ICON_LOCK);
+    return action;
 }
 enum { TIP_NONE, TIP_CPU, TIP_MEMORY, TIP_TEMP, TIP_BATTERY, TIP_WEATHER, TIP_SOUND, TIP_NETWORK, TIP_BT, TIP_CLOCK, TIP_LANGUAGE, TIP_LOCK, TIP_DASHBOARD, TIP_ISLAND };
 static int hover_kind(const Bar *b, int x) {
@@ -1502,72 +1520,39 @@ static void hover_panel(Bar *b, int index, int x) {
     XMapRaised(b->dpy, b->tooltip); if (!draw_tooltip(b)) close_tooltip(b);
     use_panel(b, 0);
 }
-#define DOT_CLOCK_WIDTH 62
-#define DOT_CLOCK_HEIGHT 14
-static void clock_dot_frame(cui_ctx *ui, const char *clock) {
-    cui_begin_frame(ui, 1.0f/60);
-    cui_dot_display(ui, clock, .pitch = 2.0f, .width = CUI_FILL, .color = CUI_RGB(0xe9eff6));
-    cui_end_frame(ui);
-}
-static void draw_bar_clock(Bar *b) {
-    XImage *image; Layout l;
-    if (!b->clock_ui) return;
-    l = layout(b);
-    if (l.clock + 20 < 0 || l.clock + 20 + DOT_CLOCK_WIDTH > b->width) return;
-    image = XCreateImage(b->dpy, DefaultVisual(b->dpy,b->screen), DefaultDepth(b->dpy,b->screen), ZPixmap, 0, NULL, DOT_CLOCK_WIDTH, DOT_CLOCK_HEIGHT, 32, 0);
-    if (!image) return;
-    if (image->bits_per_pixel != 32 || image->byte_order != LSBFirst || image->red_mask != 0xff0000 || image->green_mask != 0xff00 || image->blue_mask != 0xff) { XDestroyImage(image); return; }
-    image->data = calloc((size_t)image->bytes_per_line, DOT_CLOCK_HEIGHT);
-    if (!image->data) { XDestroyImage(image); return; }
-    cui_set_viewport(b->clock_ui, DOT_CLOCK_WIDTH, DOT_CLOCK_HEIGHT, 1);
-    clock_dot_frame(b->clock_ui,b->clock);
-    cui_sw_render(b->renderer,cui_get_draw_data(b->clock_ui),image->data,DOT_CLOCK_WIDTH,DOT_CLOCK_HEIGHT,image->bytes_per_line,CUI_SW_BGRA);
-    XPutImage(b->dpy,b->win,b->gc,image,0,0,l.clock+20,7,DOT_CLOCK_WIDTH,DOT_CLOCK_HEIGHT);
-    XDestroyImage(image);
-}
+static void bar_activate(Bar *b, int action);
 static int draw(Bar *b) {
+    cui_ctx *ui = b->panels[b->current].ui; int action;
     XImage *image = XCreateImage(b->dpy, DefaultVisual(b->dpy, b->screen), DefaultDepth(b->dpy, b->screen),
                                  ZPixmap, 0, NULL, b->width, HEIGHT, 32, 0);
     if (!image) return 0;
-    if (image->bits_per_pixel != 32 || image->byte_order != LSBFirst || image->red_mask != 0xff0000 ||
+    if (!ui || image->bits_per_pixel != 32 || image->byte_order != LSBFirst || image->red_mask != 0xff0000 ||
         image->green_mask != 0xff00 || image->blue_mask != 0xff) { XDestroyImage(image); return 0; }
     image->data = calloc((size_t)image->bytes_per_line, HEIGHT);
     if (!image->data) { XDestroyImage(image); return 0; }
-    cui_set_viewport(b->ui, (float)b->width, HEIGHT, 1.0f);
-    cui_begin_frame(b->ui, 0.016f);
-    cui_canvas(b->ui, "bar", CUI_FILL, CUI_FILL, paint, &b, sizeof b);
-    cui_end_frame(b->ui);
-    cui_sw_render(b->renderer, cui_get_draw_data(b->ui), image->data, b->width, HEIGHT, image->bytes_per_line, CUI_SW_BGRA);
+    cui_set_viewport(ui, (float)b->width, HEIGHT, 1.0f);
+    cui_begin_frame(ui, 0.016f);
+    action = bar_frame(ui, b);
+    cui_end_frame(ui);
+    cui_sw_render(b->renderer, cui_get_draw_data(ui), image->data, b->width, HEIGHT, image->bytes_per_line, CUI_SW_BGRA);
     XPutImage(b->dpy, b->win, b->gc, image, 0, 0, 0, 0, b->width, HEIGHT);
-    XDestroyImage(image); draw_bar_clock(b); XFlush(b->dpy); return 1;
+    XDestroyImage(image); XFlush(b->dpy);
+    if (action) bar_activate(b, action);
+    return 1;
 }
 static void clicked(Bar *b, XButtonEvent *e) {
     Layout l = layout(b); int x = e->x;
-    if (l.tags >= 0 && l.tags + b->tag_count * 28 <= l.tray - 4 && x >= l.tags && x < l.tags + b->tag_count * 28 &&
-        (e->button == Button1 || e->button == Button3)) {
-        if (e->button == Button1) send_command(b, 1, 1l << ((x - l.tags) / 28), b->panels[b->current].id);
-        else open_popup(b, 9);
-    }
-    else if (l.island_width && x >= l.island && x < l.island + l.island_width && e->button == Button1) {
-        int relative = x - l.island;
-        if (l.island_width >= 100 && relative >= l.island_width - 66) {
-            if (b->island.player_available) {
-                int button = relative - (l.island_width - 66);
-                island_action(b, button < 21 ? ISLAND_PREVIOUS : button < 42 ? ISLAND_TOGGLE : ISLAND_NEXT);
-            }
-        } else open_popup(b, 6);
+    if (l.tags >= 0 && l.tags + b->tag_count * 28 <= l.tray - 4 && x >= l.tags && x < l.tags + b->tag_count * 28 && e->button == Button3) {
+        open_popup(b, 9);
     }
     else if (x >= l.dashboard && x < l.dashboard + 32) {
-        if (e->button == Button1) open_popup(b, 5);
-        else if (e->button == Button3) open_popup(b, 6);
+        if (e->button == Button3) open_popup(b, 6);
     }
     else if (x >= l.language && x < l.language + 34) {
-        if (e->button == Button1) next_keyboard_layout(b);
-        else if (e->button == Button3) open_popup(b, 8);
+        if (e->button == Button3) open_popup(b, 8);
     }
     else if (x >= l.audio && x < l.audio + 62) {
-        if (e->button == Button1) open_popup(b, 2);
-        else if (e->button == Button3 && b->snapshot.audio_available) audio_action(b, ACT_AUDIO_MUTE, 0);
+        if (e->button == Button3 && b->snapshot.audio_available) audio_action(b, ACT_AUDIO_MUTE, 0);
         else if ((e->button == Button4 || e->button == Button5) && b->snapshot.audio_available) {
             int value = b->snapshot.volume + (e->button == Button4 ? 2 : -2);
             if (value < 0) value = 0;
@@ -1575,20 +1560,31 @@ static void clicked(Bar *b, XButtonEvent *e) {
             audio_action(b, ACT_AUDIO_VOLUME, value);
         }
     } else if (x >= l.network && x < l.network + l.network_width) {
-        if (e->button == Button1) open_popup(b, 0);
-        else if (e->button == Button3 && b->snapshot.wifi_available)
+        if (e->button == Button3 && b->snapshot.wifi_available)
             audio_action(b, b->snapshot.wifi_enabled ? ACT_WIFI_OFF : ACT_WIFI_ON, 0);
     } else if (x >= l.bluetooth && x < l.bluetooth + 54) {
-        if (e->button == Button1) open_popup(b, 1);
-        else if (e->button == Button3 && b->snapshot.bluetooth_available)
+        if (e->button == Button3 && b->snapshot.bluetooth_available)
             audio_action(b, b->snapshot.bluetooth_enabled ? ACT_BT_OFF : ACT_BT_ON, 0);
     }
-    else if (x >= l.clock && x < l.clock + CLOCK_CELL_WIDTH && e->button == Button1) open_popup(b, 4);
-    else if (x >= l.lock) {
-        if (e->button == Button1) {
-            static const char *const command[] = {"mel", NULL};
-            lock_screen_start(b->dpy, command);
-        } else if (e->button == Button3) open_popup(b, 7);
+    else if (x >= l.lock && x < l.lock + 28 && e->button == Button3) open_popup(b, 7);
+}
+
+static void bar_activate(Bar *b, int action) {
+    if (action >= BAR_TAG_BASE && action < BAR_TAG_BASE + b->tag_count)
+        send_command(b, 1, 1l << (action - BAR_TAG_BASE), b->panels[b->current].id);
+    else switch (action) {
+    case BAR_DASHBOARD: open_popup(b, 5); break;
+    case BAR_AUDIO: open_popup(b, 2); break;
+    case BAR_NETWORK: open_popup(b, 0); break;
+    case BAR_BLUETOOTH: open_popup(b, 1); break;
+    case BAR_LANGUAGE: next_keyboard_layout(b); break;
+    case BAR_CLOCK: open_popup(b, 4); break;
+    case BAR_LOCK: { static const char *const command[] = {"mel", NULL}; lock_screen_start(b->dpy, command); break; }
+    case BAR_ISLAND: open_popup(b, 6); break;
+    case BAR_PREVIOUS: island_action(b, ISLAND_PREVIOUS); break;
+    case BAR_TOGGLE: island_action(b, ISLAND_TOGGLE); break;
+    case BAR_NEXT: island_action(b, ISLAND_NEXT); break;
+    default: break;
     }
 }
 
@@ -1614,7 +1610,7 @@ int main(void) {
     b.dock_utf8_atom = XInternAtom(b.dpy, "UTF8_STRING", False);
     b.xkb_rules = XInternAtom(b.dpy, "_XKB_RULES_NAMES", False);
     attr.override_redirect = True; attr.background_pixel = BlackPixel(b.dpy, b.screen);
-    attr.event_mask = ExposureMask | ButtonPressMask | PointerMotionMask | EnterWindowMask | LeaveWindowMask | SubstructureNotifyMask | SubstructureRedirectMask;
+    attr.event_mask = ExposureMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask | EnterWindowMask | LeaveWindowMask | SubstructureNotifyMask | SubstructureRedirectMask;
     b.win = XCreateWindow(b.dpy, b.root, 0, 0, b.width, HEIGHT, 0, DefaultDepth(b.dpy, b.screen),
                           InputOutput, DefaultVisual(b.dpy, b.screen), CWOverrideRedirect | CWBackPixel | CWEventMask, &attr);
     b.panels[0].win = b.win; b.panels[0].id = 0; b.panels[0].width = b.width;
@@ -1626,8 +1622,9 @@ int main(void) {
     iface = cui_sw_iface(b.renderer);
     b.ui = cui_create(&(cui_ctx_desc){ .renderer = iface, .theme = CUI_THEME_DARK });
     if (!b.ui) { fprintf(stderr, "cui-bar: CUI initialization failed\n"); result = 1; goto cleanup; }
-    b.clock_ui = cui_create(&(cui_ctx_desc){ .renderer = iface, .theme = CUI_THEME_DARK });
-    if (b.clock_ui) cui_theme_get(b.clock_ui)->colors[CUI_TOKEN_BACKGROUND] = CUI_RGB(0x121417);
+    b.panels[0].ui = b.ui;
+    style(b.ui); cui_theme_get(b.ui)->control_sm = 22; cui_theme_get(b.ui)->text_sm = 11;
+    cui_theme_get(b.ui)->radius_control = 6;
     /* Resolve and cache both fontconfig faces before auto-reaping children;
      * the command runner must be able to wait for fc-match. */
     ui_fonts_setup_override(b.ui, getenv("CUI_BAR_FONT"));
@@ -1669,9 +1666,12 @@ int main(void) {
         else if (b.popup && b.worker_busy && (popup_state.wifi_scanning || popup_state.bluetooth_scanning) && timeout.tv_sec > 0) {
             timeout.tv_sec = 0; timeout.tv_usec = 50000;
         } else if (b.popup && timeout.tv_sec > 0) { timeout.tv_sec = 0; timeout.tv_usec = 250000; }
+        for (i = 0; i < b.panel_count; i++) if (b.panels[i].mapped) timeout_for_cui(&timeout, b.panels[i].ui);
         if (b.popup) timeout_for_cui(&timeout, b.popup_ui);
         if (b.tooltip) timeout_for_cui(&timeout, b.tooltip_ui);
         ready = XPending(b.dpy) ? 0 : select(maxfd + 1, &fds, NULL, NULL, &timeout);
+        if (ready == 0) for (i = 0; i < b.panel_count; i++)
+            if (b.panels[i].mapped && b.panels[i].ui && cui_needs_redraw(b.panels[i].ui)) dirty = 1;
         if (ready == 0 && b.popup) b.popup_dirty = 1;
         if (ready == 0 && b.tooltip && (cui_needs_redraw(b.tooltip_ui) || cui_next_wakeup(b.tooltip_ui) >= 0))
             if (!draw_tooltip(&b)) close_tooltip(&b);
@@ -1748,13 +1748,34 @@ int main(void) {
             XNextEvent(b.dpy, &e);
             if (b.popup && e.xany.window == b.popup) { popup_event(&b, &e); continue; }
             if (e.type == Expose && e.xexpose.window == b.tooltip && e.xexpose.count == 0) { if (!draw_tooltip(&b)) close_tooltip(&b); }
-            else if (e.type == MotionNotify && (index = panel_index(&b, e.xmotion.window)) >= 0) hover_panel(&b, index, e.xmotion.x);
-            else if (e.type == EnterNotify && (index = panel_index(&b, e.xcrossing.window)) >= 0) hover_panel(&b, index, e.xcrossing.x);
-            else if (e.type == LeaveNotify && panel_index(&b, e.xcrossing.window) >= 0) close_tooltip(&b);
-            else if (e.type == Expose && panel_index(&b, e.xexpose.window) >= 0 && e.xexpose.count == 0) dirty = 1;
-            else if (e.type == ButtonPress && (index = panel_index(&b, e.xbutton.window)) >= 0) {
-                close_tooltip(&b); use_panel(&b, index); clicked(&b, &e.xbutton); use_panel(&b, 0); dirty = 1;
+            else if ((e.type == MotionNotify || e.type == EnterNotify || e.type == LeaveNotify ||
+                      e.type == ButtonPress || e.type == ButtonRelease) && (index = panel_index(&b, e.xany.window)) >= 0) {
+                cui_ctx *ui = b.panels[index].ui;
+                use_panel(&b, index);
+                if (e.type == MotionNotify) {
+                    if (ui) cui_input_mouse_move(ui, e.xmotion.x, e.xmotion.y);
+                    hover_panel(&b, index, e.xmotion.x);
+                } else if (e.type == EnterNotify) {
+                    if (ui) cui_input_mouse_move(ui, e.xcrossing.x, e.xcrossing.y);
+                    hover_panel(&b, index, e.xcrossing.x);
+                } else if (e.type == LeaveNotify) {
+                    if (ui) cui_input_mouse_leave(ui);
+                    close_tooltip(&b);
+                } else {
+                    int down = e.type == ButtonPress;
+                    if (down) close_tooltip(&b);
+                    if (ui) {
+                        cui_input_mouse_move(ui, e.xbutton.x, e.xbutton.y);
+                        if (e.xbutton.button == Button1) cui_input_mouse_button(ui, CUI_MOUSE_LEFT, down);
+                    }
+                    if (down && e.xbutton.button != Button1) clicked(&b, &e.xbutton);
+                }
+                /* CUI consumes press and release on separate frames, even when
+                 * both X events arrive in the same batch. */
+                if (b.panels[index].mapped && !draw(&b)) { result = 1; running = 0; }
+                use_panel(&b, 0);
             }
+            else if (e.type == Expose && panel_index(&b, e.xexpose.window) >= 0 && e.xexpose.count == 0) dirty = 1;
             else if (e.type == ClientMessage && e.xclient.window == b.win && e.xclient.message_type == b.opcode && e.xclient.data.l[1] == 0) {
                 dock(&b, (Window)e.xclient.data.l[2]); dirty = 1;
             } else if (e.type == SelectionClear && e.xselectionclear.selection == b.selection) {
@@ -1795,8 +1816,10 @@ cleanup:
         XRemoveFromSaveSet(b.dpy, b.icons[i].win);
     }
     if (b.ui && b.album_texture) cui_image_destroy(b.ui, b.album_texture);
-    for (i = 0; i < b.panel_count; i++) if (b.panels[i].win) XDestroyWindow(b.dpy, b.panels[i].win);
-    if (b.clock_ui) cui_destroy(b.clock_ui);
+    for (i = 0; i < b.panel_count; i++) {
+        if (b.panels[i].win) XDestroyWindow(b.dpy, b.panels[i].win);
+        if (i && b.panels[i].ui) cui_destroy(b.panels[i].ui);
+    }
     if (b.ui) cui_destroy(b.ui);
     if (b.renderer) cui_sw_destroy(b.renderer);
     if (b.gc) XFreeGC(b.dpy, b.gc);

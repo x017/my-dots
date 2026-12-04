@@ -15,7 +15,7 @@ static void receive_frame(int fd, IslandFrame *f) {
 int main(void) {
     char dir[] = "/tmp/cui-music-controls-XXXXXX", script_path[512], log_path[512], path[1024];
     char line[256]; FILE *script, *log; int sockets[2], i; pid_t child;
-    Bar b = {0}; Layout l; XButtonEvent e = {.button = Button1};
+    Bar b = {0}; Layout l; int action;
     cui_sw_renderer *r; cui_ctx *ui; cui_rect play;
     assert(mkdtemp(dir));
     snprintf(script_path, sizeof script_path, "%s/playerctl", dir);
@@ -35,11 +35,24 @@ int main(void) {
     assert(b.island.playing && !strcmp(b.island.player, "spotify.instance"));
     b.width = 1920; b.tag_count = 9; b.tray_width = 68; l = layout(&b);
     assert(l.island_width >= 100);
-    for (i = 0; i < 3; i++) {
-        e.x = l.island + l.island_width - 66 + i * 21 + 10;
-        clicked(&b, &e); receive_frame(sockets[0], &b.island);
-    }
     r = cui_sw_create(); assert(r);
+    ui = cui_create(&(cui_ctx_desc){.renderer = cui_sw_iface(r), .theme = CUI_THEME_DARK}); assert(ui);
+    style(ui); cui_theme_get(ui)->control_sm = 22; cui_theme_get(ui)->text_sm = 11;
+    cui_theme_get(ui)->radius_control = 6; cui_set_reduced_motion(ui, true);
+    cui_set_viewport(ui, b.width, HEIGHT, 1);
+    for (i = 0; i < 2; i++) { cui_begin_frame(ui, .016f); (void)bar_frame(ui, &b); cui_end_frame(ui); }
+    for (i = 0; i < 3; i++) {
+        float x = l.island + l.island_width - 66 + i * 22 + 11;
+        cui_input_mouse_move(ui, x, 14);
+        cui_begin_frame(ui, .016f); (void)bar_frame(ui, &b); cui_end_frame(ui);
+        cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+        cui_begin_frame(ui, .016f); (void)bar_frame(ui, &b); cui_end_frame(ui);
+        cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+        cui_begin_frame(ui, .016f); action = bar_frame(ui, &b); cui_end_frame(ui);
+        assert(action == BAR_PREVIOUS + i); bar_activate(&b, action);
+        receive_frame(sockets[0], &b.island);
+    }
+    cui_destroy(ui);
     ui = cui_create(&(cui_ctx_desc){.renderer = cui_sw_iface(r), .theme = CUI_THEME_DARK}); assert(ui);
     style(ui); cui_set_reduced_motion(ui, true); cui_set_viewport(ui, 400, 480, 1);
     page(ui, &b); page(ui, &b);
