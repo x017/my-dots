@@ -10,7 +10,7 @@ typedef struct {
     double duration, position; int position_available; char loop[16]; int shuffle;
     IslandNotice notices[ISLAND_NOTICES];
 } IslandFrame;
-enum { ISLAND_PREVIOUS = 1, ISLAND_TOGGLE, ISLAND_NEXT, ISLAND_DISMISS, ISLAND_SEEK, ISLAND_SHUFFLE, ISLAND_LOOP };
+enum { ISLAND_PREVIOUS = 1, ISLAND_TOGGLE, ISLAND_NEXT, ISLAND_DISMISS, ISLAND_SEEK, ISLAND_SHUFFLE, ISLAND_LOOP, ISLAND_CLEAR_ALL };
 typedef struct { int action, id; char player[128], track_id[256], title[192], artist[160]; } IslandRequest;
 
 /* Minimal bounded JSON token tree for busctl's typed variant output. */
@@ -157,18 +157,53 @@ static void island_metadata(char *out, IslandFrame *frame) {
         if (frame->duration > 0 && frame->position > frame->duration) frame->position = frame->duration;
     }
 }
+/* Pick one concrete instance for both display and commands. playerctl's
+ * default choice can differ between status, metadata and control commands. */
+static int island_player_name_valid(const char *s) {
+    size_t i, len = strlen(s);
+    if (!len || len >= sizeof ((IslandFrame *)0)->player) return 0;
+    for (i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.')) return 0;
+    }
+    return 1;
+}
+static void island_choose_player(char *output, IslandFrame *frame) {
+    char *line = output; int best = 0;
+    while (*line) {
+        char *next = strchr(line, '\n'), *sep; int rank = 0;
+        if (next) *next++ = 0;
+        line[strcspn(line, "\r")] = 0;
+        sep = strchr(line, '\t');
+        if (sep) {
+            *sep++ = 0;
+            if (!strcmp(line, "Playing")) rank = 3;
+            else if (!strcmp(line, "Paused")) rank = 2;
+            else if (!strcmp(line, "Stopped")) rank = 1;
+            if (rank > best && island_player_name_valid(sep)) {
+                best = rank; copystr(frame->player, sizeof frame->player, sep);
+            }
+        }
+        if (!next) break;
+        line = next;
+    }
+    frame->player_available = best != 0; frame->playing = best == 3;
+}
 static void island_sample(IslandFrame *frame) {
     char out[4096]; char *json;
-    char *status[] = {"playerctl", "status", NULL};
-    char *metadata[] = {"playerctl", "metadata", "--format", "{{artist}}\t{{title}}\t{{mpris:artUrl}}\t{{mpris:length}}\t{{position}}\t{{playerInstance}}\t{{mpris:trackid}}\t{{loop}}\t{{shuffle}}", NULL};
+    char *status[] = {"playerctl", "--all-players", "--format", "{{status}}\t{{playerInstance}}", "status", NULL};
+    char *metadata[] = {"playerctl", "--player", frame->player, "metadata", "--format", "{{artist}}\t{{title}}\t{{mpris:artUrl}}\t{{mpris:length}}\t{{position}}\t{{playerInstance}}\t{{mpris:trackid}}\t{{loop}}\t{{shuffle}}", NULL};
     char *count[] = {"dunstctl", "count", NULL};
     char *history[] = {"dunstctl", "history", NULL};
     memset(frame, 0, sizeof *frame);
-    if (!run_command(status, NULL, out, sizeof out, 800) && (!strncmp(out, "Playing", 7) || !strncmp(out, "Paused", 6))) {
-        frame->player_available = 1; frame->playing = !strncmp(out, "Playing", 7);
-        if (!run_command(metadata, NULL, out, sizeof out, 800)) {
-            island_metadata(out, frame);
-        }
+    if (!run_command(status, NULL, out, sizeof out, 800)) island_choose_player(out, frame);
+    if (frame->player_available) {
+        char player[sizeof frame->player];
+        copystr(player, sizeof player, frame->player);
+        if (!run_command(metadata, NULL, out, sizeof out, 800)) island_metadata(out, frame);
+        /* A malformed response must never redirect controls to another player. */
+        copystr(frame->player, sizeof frame->player, player);
         if (!frame->title[0]) copystr(frame->title, sizeof frame->title, "Unknown track");
     }
     if (!run_command(count, NULL, out, sizeof out, 1500)) {
@@ -206,7 +241,8 @@ static void island_worker(int fd) {
                 char *command = request.action == ISLAND_PREVIOUS ? "previous" : request.action == ISLAND_TOGGLE ? "play-pause" : "next";
                 char *selected[] = {"playerctl", "--player", request.player, command, NULL};
                 char *fallback[] = {"playerctl", command, NULL};
-                run_command(request.player[0] ? selected : fallback, NULL, out, sizeof out, 800);
+                if (run_command(request.player[0] ? selected : fallback, NULL, out, sizeof out, 800))
+                    fprintf(stderr, "cui-bar: player %s command failed or is unsupported: %s\n", command, out);
             } else if ((request.action == ISLAND_SHUFFLE || request.action == ISLAND_LOOP) && request.player[0] && !strcmp(request.player, frame.player)) {
                 char *command = request.action == ISLAND_SHUFFLE ? "shuffle" : "loop";
                 char *value = request.action == ISLAND_SHUFFLE ? "toggle" : !strcasecmp(frame.loop, "None") ? "Playlist" : !strcasecmp(frame.loop, "Playlist") ? "Track" : "None";
@@ -218,6 +254,14 @@ static void island_worker(int fd) {
                 char seconds[32]; char *argv[] = {"playerctl", "--player", request.player, "position", seconds, NULL};
                 snprintf(seconds, sizeof seconds, "%d", request.id);
                 if (run_command(argv, NULL, out, sizeof out, 800)) fprintf(stderr, "cui-bar: player seek failed or is unsupported\n");
+            } else if (request.action == ISLAND_CLEAR_ALL) {
+                /* Closing moves active notices into history, so clear history second. */
+                char *close_all[] = {"dunstctl", "close-all", NULL};
+                char *history_clear[] = {"dunstctl", "history-clear", NULL};
+                if (run_command(close_all, NULL, out, sizeof out, 1200))
+                    fprintf(stderr, "cui-bar: could not close active notifications\n");
+                if (run_command(history_clear, NULL, out, sizeof out, 1200))
+                    fprintf(stderr, "cui-bar: could not clear Dunst history\n");
             } else if (request.action == ISLAND_DISMISS && request.id > 0) {
                 char id[32]; char *argv[] = {"dunstctl", "history-rm", id, NULL};
                 snprintf(id, sizeof id, "%d", request.id);

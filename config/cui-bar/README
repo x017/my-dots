@@ -14,7 +14,7 @@ when that window leaves fullscreen or the view changes. Other monitors keep
 their bars. Fullscreen visibility requires IPC v3, so rebuild both dwm and the
 bar together. The new bar can still use v2 geometry, without this feature.
 A compact workspace rail and telemetry strip sit on the left, with a unified
-status dock on the right and a centered music / notification island in between.
+status controls on the right and a centered music / notification island in between.
 
 Build from the repository root (CMake, Git, a C compiler and X11 development
 headers/libraries required):
@@ -23,7 +23,13 @@ headers/libraries required):
     cmake --build config/cui-bar/build
     cmake --install config/cui-bar/build
 
-Then rebuild/install dwm and restart it. When upgrading from an older version,
+Both the bar and CUI dashboard pin CUI to commit `40a53bae` (a post-1.5.0
+revision with the board, dot display, keymap and result-card APIs). Re-run the
+CMake configure and build commands for both projects after upgrading, then
+rebuild/install dwm and restart it. The additional CUI APIs are available to
+future features; their presence does not enable those features by itself.
+
+When upgrading from an older version,
 stop the old bar first (`pkill -x cui-bar`) so it doesn't keep the old IPC
 protocol or retain the tray. If you want the separate CUI dashboard too,
 build dwm with CUI=1 as described in ../dwm/README; otherwise use the normal
@@ -33,12 +39,19 @@ unless an X11 tray already exists or DWM_NO_CUI_BAR=1 is set. You can instead
 run `cui-bar` manually. It refuses to steal an existing tray's selection.
 Existing autostart files are not changed. Stop an old tray/bar before testing.
 
+The bar uses compact CUI buttons, text and icon widgets, an artwork avatar and
+the dot display, styled for this desktop. Each monitor has its own input state;
+the XEmbed tray remains a native X11 tray. Right-click and scroll shortcuts
+continue to work alongside the CUI controls.
+
 The bar shows temperature, CPU, memory used in GiB, battery, workspace numbers,
 volume, network state and connected Wi-Fi name, Bluetooth state, clock, XEmbed
 tray icons, language, and lock. Hover over the stats or status modules for
-more detail in square, bar-styled panels; CPU shows per-logical-CPU usage sampled from /proc/stat (not a
-list of process threads), with the first 32 or fewer shown if the screen is
-narrow. Memory is total minus MemAvailable, shown in binary GiB. Long Wi-Fi names are shortened to fit.
+more detail in compact, borderless hover panels with rounded X Shape corners
+when available. CPU shows per-logical-CPU usage sampled from /proc/stat (not a
+list of process threads), with up to eight rows shown within the screen height.
+Memory is total minus MemAvailable, shown in binary GiB. Long Wi-Fi names are
+shortened to fit.
 Stats and status come from /proc, /sys, nmcli, bluetoothctl, pactl and XKB.
 Service commands run in a separate worker about every two seconds (plus command
 time), and after actions, without blocking dwm or the bar's X event loop.
@@ -46,19 +59,23 @@ CPU, memory, temperature and clock refresh every second. CPU temperature uses
 CPU-labelled hwmon sensors, then CPU thermal zones; set CUI_BAR_TEMP_PATH to a
 specific readable sysfs temperature input if detection is unsuitable. A single-threaded software CUI
 renderer draws only after changes or refreshes; no continuously running GPU
-render loop is required. The open control popup refreshes four times per
-second for interaction and animations. Narrow screens hide the left stats
+render loop is required. CUI animations and tooltip timers request frames as needed. Narrow screens hide the left stats
 when space is needed. Multi-monitor support requires dwm built with Xinerama.
 
 The island uses `playerctl` and an MPRIS-compatible player for track metadata
-and previous/play-pause/next controls. It shows album art when the player
+and previous/play-pause/next controls. When several players are open, it uses
+a playing player first, then a paused or stopped player, and sends controls to
+the same player whose track is shown. It shows album art when the player
 provides artwork. Click the island for
 a seek slider, elapsed/total time, shuffle and repeat controls; support for
-these actions depends on the player. Local PNG/JPEG artwork is loaded directly;
+these actions depends on the player. If controls do not respond, check that
+`playerctl --all-players status` lists the player and that it supports MPRIS
+control; failed player commands are reported in the bar's stderr. Local
+PNG/JPEG artwork is loaded directly;
 HTTPS artwork is fetched asynchronously with `curl` into a private temporary
 directory, with a size and timeout limit, and removed afterward. HTTP and other
-URI schemes are not fetched. If artwork or `curl` is unavailable, initials
-are shown instead. Long titles scroll, and the small bars animate while playing. Notification alerts briefly replace the track text for
+URI schemes are not fetched. If artwork or `curl` is unavailable, a music
+icon is shown instead. Long track titles scroll in the bar. Notification alerts briefly replace the track text for
 three seconds before it returns. Clicking the bell or track opens a panel with media
 controls and recent notifications directly beneath the island (or right-aligned
 when the island does not fit). The island worker polls roughly every 500 ms,
@@ -76,7 +93,9 @@ be matched to a history entry by app, summary and body; modified or identical
 messages may not match reliably. Live previews do not provide a dismissal
 button until Dunst reports the entry in history. Each history entry with an ID
 has a Dismiss button that removes it via `dunstctl history-rm` (requires a
-Dunst version that supports this command). The number is displayed/waiting
+Dunst version that supports this command). Clear all closes displayed and
+waiting notifications and clears the entire Dunst history via `dunstctl`. The
+number is displayed/waiting
 notifications when present, otherwise the size of Dunst's history, not an
 unread count. Dunst itself still controls its own popup and history. If Dunst or
 playerctl is missing, the corresponding feature is shown as unavailable. On
@@ -89,27 +108,63 @@ closes a focused popup, while dwm shortcuts can switch windows. A popup closes
 when focus moves to another window.
 
 Click the grid button to open the dashboard, or click the keyboard layout to
-cycle through the XKB layouts actually configured in the session. Click a
-workspace to view it on that monitor. Click volume, network or
-Bluetooth to open the bar's integrated CUI control popup on that monitor. Click
-the clock to open its calendar, with previous, next and today controls.
-The popup has an Overview with a prominent volume control, Wi-Fi and Bluetooth
-switches, and a display shortcut. A fixed section sidebar keeps navigation
-within reach while the content scrolls; narrow windows use an icon toolbar. Wi-Fi networks and Bluetooth devices have separate
-cards; choose Details on a card to manage it in place. It can scan, connect and disconnect
-them,
-control radios, adjust/mute audio, and select display resolutions and refresh
-rates; Escape or Close dismisses it. Volume changes made while
-another action runs are retained and sent when the worker becomes free. Right-click
+cycle through the XKB layouts actually configured in the session. Right-click
+the layout indicator for Keyboard shortcuts (also available in the session
+menu). The searchable list is exported by the running dwm from its compiled
+keyboard and mouse bindings. On wider screens the CUI keymap diagram previews
+its supported modifier combinations; the list includes combinations and keys
+that the diagram cannot show. It is read-only and does not include shortcuts
+from other programs. Unknown custom dwm functions are labelled as custom.
+Build and restart both dwm and the bar to enable the feature; older dwm builds
+show an unavailable message instead of guessed shortcuts. Click a
+workspace to view it on that monitor. To see the current workspace's open
+windows, choose Open windows from the session menu or right-click the workspace
+rail. Select Focus to switch to a window. An older or missing dwm shows an
+unavailable message; snapshots above 128 windows report truncation.
+
+Click volume, network or Bluetooth to open the bar's integrated CUI control
+popup on that monitor. Hover the dot-matrix clock for the time and calendar;
+click it for the same CUI calendar with interactive date and month selection.
+No calendar-event source is connected yet.
+CPU, memory and battery hovers use CUI radial gauges, with battery charge
+status when the kernel reports it. The island panel uses the CUI now-playing
+card and retains a keyboard-accessible seek slider, shuffle and repeat controls.
+The Sound page uses a CUI knob; it does not present volume as a live audio
+level meter. During Wi-Fi or Bluetooth scans an orbit indicates work in progress.
+The popup has an Overview with volume and brightness controls, CUI Wi-Fi and
+Bluetooth control tiles, and a display shortcut. Brightness is also available on
+the Display page. It uses the first backlight device reported by brightnessctl;
+install brightnessctl and grant the desktop user backlight access (for example
+through your distribution's udev or logind configuration). No device or missing
+brightnessctl is shown as unavailable; permission errors are shown after an
+attempt. Adjustments are deferred while the worker is busy and never set zero.
+External monitors without a kernel backlight device are not supported. The
+Display page includes a read-only CUI board of the active xrandr monitor
+layout: double-click a monitor to select it, drag empty space to pan, or scroll
+to zoom. Use the arrangement controls below the board to actually make changes. The Wi-Fi and Bluetooth pages use the
+same tiles for radio power, with compact network and device rows that show
+connection status and a Connect/Disconnect button. Choose Details (the chevron
+on narrow windows) for Wi-Fi passwords or Bluetooth pairing; hover that control
+to see a truncated name. Saved Wi-Fi networks can connect without a password. A fixed section sidebar keeps
+navigation within reach while the content scrolls; narrow windows use an icon
+toolbar. Escape or Close dismisses the popup. Volume changes made while another
+action runs are retained and sent when the worker becomes free. Right-click
 volume to mute, scroll it to adjust by 2%, or right-click network/Bluetooth to
-toggle the radio directly. Lock launches mel. NetworkManager/nmcli, BlueZ/
+toggle the radio directly. Lock starts the external mel locker after preparing
+the English XKB layout and server-side Win+Space shortcut; see ../dwm/README.
+Right-click Lock to open the CUI session menu, with desktop settings, lock, and
+the external `mel --power` menu for shutdown/restart. These actions require the
+existing external mel executable; the bar is not a lock screen.
+NetworkManager/nmcli, BlueZ/
 bluetoothctl and PulseAudio or PipeWire/pactl are needed for their respective
 controls. Passwords are sent via a private pipe rather than command arguments;
 WPA enterprise and hidden networks need Network settings. Bluetooth pairing
 that requires confirmation or PIN entry needs a separate pairing agent.
 Optional advanced settings buttons launch nm-connection-editor,
 blueman-manager, and pavucontrol. Separate dwm dashboard shortcuts still work.
-Set CUI_BAR_FONT to a font file to override the built-in mono bar font.
+The bar and popups use the fontconfig monospace face, matching dwm's default
+monospace font. Set CUI_BAR_FONT to a font file to override it; CUI's bundled
+fonts are used if the requested/system face cannot be loaded.
 
 The tray implements legacy XEmbed icons, up to eight visible at once, fewer on narrow screens; it does
 not implement D-Bus StatusNotifierItem/AppIndicator icons. Some applications
@@ -131,12 +186,20 @@ Xinerama reports as one screen will be treated as one monitor by dwm.
 
 Display and wallpaper controls
 ------------------------------
-Display modes use xrandr and save successful changes in the same
-refreshrate.conf used by dwm's display switcher. Wallpaper selection remains
-in the native dwm picker (Alt+Shift+W); it needs feh, Imlib2 and the Imlib2
-loaders for the image formats used. It reads DWM_WALLPAPERS_DIR or
-~/Downloads/wallpaper (with common Pictures/wallpapers fallbacks if empty).
-The bar does not implement wallpaper controls.
+The Displays section is a full monitor manager on xrandr. It draws the
+connected displays to scale in their real relative positions and lets you click
+one to manage it. For the selected monitor it offers Extend or Mirror against a
+second monitor (place it left of, right of, above or below, or mirror it), a
+Primary monitor switch, an Enabled switch, rotation, fractional UI scale
+presets, and the resolution and refresh-rate list. Resolution changes are saved
+in the same refreshrate.conf used by dwm's display switcher and restored by
+`dwm --apply-display-settings`; arrangement, rotation, scale, primary and power
+apply immediately but are not restored at login.
+
+Wallpaper selection remains in the native dwm picker (Alt+Shift+W); it needs
+feh, Imlib2 and the Imlib2 loaders for the image formats used. It reads
+DWM_WALLPAPERS_DIR or ~/Downloads/wallpaper (with common Pictures/wallpapers
+fallbacks if empty). The bar does not implement wallpaper controls.
 
 Bluetooth authorization
 -----------------------
@@ -147,3 +210,24 @@ a Bluetooth pairing agent such as blueman-applet. Start the appropriate agent
 in your existing session startup if it is not already running; existing
 startup files are never modified. Authorization errors are reported in the
 popup; check `bluetoothctl show` and `loginctl session-status` when diagnosing.
+
+Persian text
+------------
+The bar and its popups use CUI's bidirectional Arabic/Persian shaping and a
+Persian-capable system font fallback. Install fontconfig and a font such as
+DejaVu Sans or Noto Sans Arabic; optionally set CUI_PERSIAN_FONT to a font file.
+Reconfigure and rebuild the bar after updating. Editable fields still have
+CUI's left-to-right caret/typing limitations; this does not translate the UI.
+
+Weather (optional)
+
+Weather is off by default. To opt in, set CUI_WEATHER_LATITUDE and
+CUI_WEATHER_LONGITUDE to decimal coordinates in the dwm session environment
+before starting the bar, for example CUI_WEATHER_LATITUDE=52.37 and
+CUI_WEATHER_LONGITUDE=4.90. Restart the bar after changing them. Only when
+both values are valid, the bar sends them to Open-Meteo over HTTPS with curl
+to obtain the current temperature and weather code, refreshing every 15
+minutes. It does not infer your location. Missing curl, network errors, or
+invalid responses show weather as unavailable; a failed refresh marks a
+previous reading as cached. The clock popup shows the status even on narrow
+monitors; a wide bar also shows temperature and a weather hover.

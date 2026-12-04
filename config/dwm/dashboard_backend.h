@@ -5,21 +5,21 @@
 #include <time.h>
 #include <sys/socket.h>
 #define MAX_ITEMS 48
-#define MAX_OUTPUT 32768
 
 typedef struct { char ssid[128], mac[32], security[96]; int signal, active; } Network;
 typedef struct { char name[160], mac[32]; int paired, connected; } Device;
 typedef struct {
     int wifi_available, wifi_enabled, bluetooth_available, bluetooth_enabled, audio_available;
     int muted, volume, networks_count, devices_count, paired_known, connected_known;
-    char wifi_device[64];
+    int brightness_available, brightness;
+    char wifi_device[64], brightness_device[128];
     Network networks[MAX_ITEMS];
     Device devices[MAX_ITEMS];
     char message[256];
 } Snapshot;
 typedef enum { ACT_NONE, ACT_WIFI_ON, ACT_WIFI_OFF, ACT_WIFI_SCAN, ACT_WIFI_CONNECT,
                ACT_WIFI_DISCONNECT, ACT_BT_ON, ACT_BT_OFF, ACT_BT_SCAN, ACT_BT_PAIR,
-               ACT_BT_CONNECT, ACT_BT_DISCONNECT, ACT_AUDIO_MUTE, ACT_AUDIO_VOLUME } Action;
+               ACT_BT_CONNECT, ACT_BT_DISCONNECT, ACT_AUDIO_MUTE, ACT_AUDIO_VOLUME, ACT_BRIGHTNESS } Action;
 typedef struct { Action type; char arg[128], password[256]; int value; } Request;
 static void wipe(void *buffer, size_t n) {
     volatile unsigned char *p = buffer;
@@ -29,77 +29,19 @@ static void copystr(char *dst, size_t capacity, const char *src) {
     if (!capacity) return;
     snprintf(dst, capacity, "%s", src ? src : "");
 }
-#ifndef DASHBOARD_STOPPING
-static bool dashboard_stopping(void) { return false; }
-#define DASHBOARD_STOPPING() dashboard_stopping()
-#endif
+#include "command_run.h"
 
-/* No shell: names and addresses cannot become commands. Read output with a
- * timeout, and send secrets only through a pipe, never in argv or a file. */
-static int run_command(char *const argv[], const char *input, char *out, size_t cap, int timeout_ms) {
-    int result = -1, fds[2], in[2], status = 0, flags, done = 0;
-    size_t used = 0;
-    pid_t pid, waited;
-    struct timespec start, now;
-    if (cap) out[0] = '\0';
-    if (pipe(fds) < 0) return -1;
-    if (pipe(in) < 0) { close(fds[0]); close(fds[1]); return -1; }
-    pid = fork();
-    if (pid == 0) {
-        signal(SIGPIPE, SIG_DFL);
-        dup2(in[0], STDIN_FILENO); dup2(fds[1], STDOUT_FILENO); dup2(fds[1], STDERR_FILENO);
-        close(fds[0]); close(fds[1]); close(in[0]); close(in[1]);
-        execvp(argv[0], argv); _exit(127);
-    }
-    close(fds[1]); close(in[0]);
-    if (pid < 0) { close(fds[0]); close(in[1]); return -1; }
-    if (input && *input) {
-        size_t n = strlen(input), written = 0;
-        while (written < n) {
-            ssize_t w = write(in[1], input + written, n - written);
-            if (w < 0 && errno == EINTR) continue;
-            if (w <= 0) break;
-            written += (size_t)w;
-        }
-    }
-    close(in[1]);
-    flags = fcntl(fds[0], F_GETFL, 0); if (flags >= 0) fcntl(fds[0], F_SETFL, flags | O_NONBLOCK);
-    clock_gettime(CLOCK_MONOTONIC, &start);
-    while (!done) {
-        char buf[2048]; ssize_t n;
-        struct pollfd pfd = { .fd = fds[0], .events = POLLIN };
-        poll(&pfd, 1, 100);
-        while ((n = read(fds[0], buf, sizeof buf)) > 0) {
-            size_t take = cap && used < cap - 1 ? (size_t)n : 0;
-            if (take > cap - 1 - used) take = cap - 1 - used;
-            if (take) { memcpy(out + used, buf, take); used += take; out[used] = '\0'; }
-        }
-        waited = waitpid(pid, &status, WNOHANG);
-        if (waited == pid) { done = 1; result = WIFEXITED(status) ? WEXITSTATUS(status) : -1; }
-        else if (waited < 0 && errno != EINTR) done = 1;
-        clock_gettime(CLOCK_MONOTONIC, &now);
-        if (!done && (DASHBOARD_STOPPING() || (now.tv_sec - start.tv_sec) * 1000 + (now.tv_nsec - start.tv_nsec) / 1000000 >= timeout_ms)) {
-            kill(pid, SIGKILL);
-            while (waitpid(pid, &status, 0) < 0 && errno == EINTR) ;
-            done = 1;
-        }
-    }
-    /* The child can exit between the last read and waitpid. Drain bytes it
-     * wrote before exit so short-lived commands do not lose their output. */
-    for (;;) {
-        char buf[2048];
-        ssize_t n = read(fds[0], buf, sizeof buf);
-        size_t take;
-        if (n <= 0) break;
-        take = cap && used < cap - 1 ? (size_t)n : 0;
-        if (take > cap - 1 - used) take = cap - 1 - used;
-        if (take) { memcpy(out + used, buf, take); used += take; out[used] = '\0'; }
-    }
-    close(fds[0]);
-    return result;
+/* brightnessctl's device name is a sysfs identifier, never a shell command. */
+static int brightness_device_valid(const char *name) {
+    size_t i, n = strlen(name);
+    if (!n || n >= 128 || name[0] == '-') return 0;
+    for (i = 0; i < n; i++)
+        if (!isalnum((unsigned char)name[i]) && name[i] != '_' && name[i] != '-' && name[i] != '.' && name[i] != ':') return 0;
+    return 1;
 }
 
-/* nmcli -t escapes colons and backslashes; decode each field in place. */
+
+#ifndef DASHBOARD_NO_SNAPSHOT
 static int fields(char *line, char **parts, int max) {
     char *src = line, *dst = line;
     int n = 1;
@@ -113,7 +55,6 @@ static int fields(char *line, char **parts, int max) {
     return n;
 }
 
-#ifndef DASHBOARD_NO_SNAPSHOT
 static int bluetooth_list(char *output, Device *items, int count, int mark) {
     char *line, *save;
     for (line = strtok_r(output, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
@@ -128,6 +69,24 @@ static int bluetooth_list(char *output, Device *items, int count, int mark) {
         if (i < count && mark == 2) items[i].connected = 1;
     }
     return count;
+}
+
+/* Machine output: device,class,current,percent,max. Reject malformed data
+ * rather than guessing a value or accidentally controlling a keyboard LED. */
+static void brightness_read(Snapshot *s) {
+    char out[1024], name[128], cls[32], percent[32], extra;
+    unsigned long current, maximum; char *end; long shown;
+    char *argv[] = {"brightnessctl", "--class=backlight", "--machine-readable", "info", NULL};
+    s->brightness_available = 0; s->brightness_device[0] = 0;
+    if (run_command(argv, NULL, out, sizeof out, 2000) ||
+        sscanf(out, "%127[^,],%31[^,],%lu,%31[^,],%lu %c", name, cls, &current, percent, &maximum, &extra) != 5 ||
+        strcmp(cls, "backlight") || !brightness_device_valid(name) || !maximum || maximum > 2147483647UL || current > maximum)
+        return;
+    shown = strtol(percent, &end, 10);
+    if (end == percent || strcmp(end, "%") || shown < 0 || shown > 100) return;
+    s->brightness = (int)((current * 100ULL + maximum / 2) / maximum);
+    copystr(s->brightness_device, sizeof s->brightness_device, name);
+    s->brightness_available = 1;
 }
 
 static void read_snapshot(Snapshot *s) {
@@ -180,11 +139,13 @@ static void read_snapshot(Snapshot *s) {
         }
     }
     if (s->audio_available && run_command(mute, NULL, buf, sizeof buf, 2500) == 0) s->muted = strstr(buf, "yes") != NULL;
+    brightness_read(s);
 }
 
 #endif /* DASHBOARD_NO_SNAPSHOT */
 
 /* Last command result is worker-local and never includes Wi-Fi secrets. */
+#ifndef DASHBOARD_NO_ACTIONS
 static char dashboard_action_error[256];
 static int execute(Request *r) {
     char out[MAX_OUTPUT], secret[320], number[32];
@@ -202,6 +163,7 @@ static int execute(Request *r) {
     char *bt_disconnect[] = {"bluetoothctl", "--timeout", "10", "disconnect", r->arg, NULL};
     char *audio_mute[] = {"pactl", "set-sink-mute", "@DEFAULT_SINK@", "toggle", NULL};
     char *audio_volume[] = {"pactl", "set-sink-volume", "@DEFAULT_SINK@", number, NULL};
+    char *brightness[] = {"brightnessctl", "--class=backlight", "--device", r->arg, "--min-value=1", "set", number, NULL};
     char **command = NULL; int timeout = 5000, rc;
     secret[0] = '\0'; dashboard_action_error[0] = '\0';
     switch (r->type) {
@@ -220,6 +182,11 @@ static int execute(Request *r) {
     case ACT_BT_DISCONNECT: command = bt_disconnect; timeout = 15000; break;
     case ACT_AUDIO_MUTE: command = audio_mute; break;
     case ACT_AUDIO_VOLUME: snprintf(number, sizeof number, "%d%%", r->value); command = audio_volume; break;
+    case ACT_BRIGHTNESS:
+        if (!brightness_device_valid(r->arg) || r->value < 1 || r->value > 100) {
+            copystr(dashboard_action_error, sizeof dashboard_action_error, "Invalid brightness request."); return -1;
+        }
+        snprintf(number, sizeof number, "%d%%", r->value); command = brightness; break;
     default: return -1;
     }
     rc = run_command(command, secret[0] ? secret : NULL, out, sizeof out, timeout);
@@ -237,7 +204,10 @@ static int execute(Request *r) {
             else copystr(dashboard_action_error, sizeof dashboard_action_error, "Bluetooth action failed. Check Bluetooth service and device.");
         }
     }
+    if (rc && r->type == ACT_BRIGHTNESS)
+        copystr(dashboard_action_error, sizeof dashboard_action_error, "Brightness change failed. Check brightnessctl and backlight permissions.");
     wipe(secret, sizeof secret); wipe(out, sizeof out);
     return rc;
 }
 
+#endif /* DASHBOARD_NO_ACTIONS */

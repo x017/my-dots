@@ -16,10 +16,6 @@ int main(void) {
         v[0] = 4; assert(!workspace_header(v, 3 + 2 * 9, &count, &stride));
         v[0] = 3; v[1] = 17; assert(!workspace_header(v, 3 + 2 * 9, &count, &stride));
     }
-    assert(island_marquee_offset(0, 0) == 0);
-    assert(island_marquee_offset(100, 0.5) == 11);
-    assert(island_marquee_offset(100, 1.0) == 22);
-    assert(island_marquee_offset(100, 5.0) == 10);
     b.tag_count = 9; b.tray_width = 68;
     for (i = 0; i < sizeof widths / sizeof widths[0]; i++) {
         b.width = widths[i]; b.current = 0; l = layout(&b);
@@ -34,6 +30,9 @@ int main(void) {
             assert(stats_x - 5 >= l.tags + b.tag_count * 28);
             assert(stats_x + 290 <= l.tray);
         }
+        assert(l.clock + 62 <= l.clock + CLOCK_CELL_WIDTH);
+        assert(l.clock + CLOCK_CELL_WIDTH <= l.lock);
+        assert(hover_kind(&b, l.clock + CLOCK_CELL_WIDTH - 1) == TIP_CLOCK);
         assert(l.lock + 28 <= b.width - PAD);
         if (l.island_width) {
             assert(l.island >= l.tags + b.tag_count * 28 + 8);
