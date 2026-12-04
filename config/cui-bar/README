@@ -58,10 +58,15 @@ render loop is required. CUI animations and tooltip timers request frames as nee
 when space is needed. Multi-monitor support requires dwm built with Xinerama.
 
 The island uses `playerctl` and an MPRIS-compatible player for track metadata
-and previous/play-pause/next controls. It shows album art when the player
+and previous/play-pause/next controls. When several players are open, it uses
+a playing player first, then a paused or stopped player, and sends controls to
+the same player whose track is shown. It shows album art when the player
 provides artwork. Click the island for
 a seek slider, elapsed/total time, shuffle and repeat controls; support for
-these actions depends on the player. Local PNG/JPEG artwork is loaded directly;
+these actions depends on the player. If controls do not respond, check that
+`playerctl --all-players status` lists the player and that it supports MPRIS
+control; failed player commands are reported in the bar's stderr. Local
+PNG/JPEG artwork is loaded directly;
 HTTPS artwork is fetched asynchronously with `curl` into a private temporary
 directory, with a size and timeout limit, and removed afterward. HTTP and other
 URI schemes are not fetched. If artwork or `curl` is unavailable, initials
