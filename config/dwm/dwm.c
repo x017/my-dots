@@ -53,6 +53,7 @@
 #endif /* XINERAMA */
 #include <X11/Xft/Xft.h>
 
+#include "appearance.h"
 #include "palette_protocol.h"
 #include "zen_protocol.h"
 #include "drw.h"
@@ -297,7 +298,7 @@ static int sw, sh; /* X display screen geometry width, height */
 static int bh;     /* bar height */
 static int (*xerrorxlib)(Display *, XErrorEvent *);
 static unsigned int numlockmask = 0;
-static Atom xkbrules, barstateatom, barcommandatom, paletteatom, dockatom;
+static Atom xkbrules, barstateatom, barcommandatom, paletteatom, dockatom, appearanceatom;
 static void publishbar(void);
 static void togglezen(const Arg *arg);
 static int zen_mode;
@@ -328,6 +329,27 @@ static Window root, wmcheckwin;
 #include "config.h"
 #include "keymap_export.h"
 #include "dock_export.h"
+
+/* Recolor existing clients as well as windows opened later. The config is
+ * validated before allocating Xft colors; defaults remain unchanged until a
+ * user explicitly saves an appearance. */
+static void applyappearance(void) {
+  Appearance a; int configured = appearance_load(&a); char normal[8], selected[8];
+  const char *n = norm_border, *s = sel_border; Clr norm, sel; Monitor *m; Client *c;
+  if (zen_mode) { n = "#222222"; s = "#e0e0e0"; }
+  else if (configured) {
+    snprintf(normal, sizeof normal, "#%06x", appearance_presets[a.preset].border);
+    snprintf(selected, sizeof selected, "#%06x", a.accent);
+    n = normal; s = selected;
+  }
+  drw_clr_create(drw, &norm, n); drw_clr_create(drw, &sel, s);
+  drw_clr_free(drw, &scheme[SchemeNorm][ColBorder]);
+  drw_clr_free(drw, &scheme[SchemeSel][ColBorder]);
+  scheme[SchemeNorm][ColBorder] = norm; scheme[SchemeSel][ColBorder] = sel;
+  for (m = mons; m; m = m->next)
+    for (c = m->clients; c; c = c->next)
+      XSetWindowBorder(dpy, c->win, scheme[(m == selmon && c == m->sel) ? SchemeSel : SchemeNorm][ColBorder].pixel);
+}
 
 /* IPC v3 publishes fullscreen and Zen capability/state flags per monitor. */
 static void publishbar(void) {
@@ -367,7 +389,7 @@ static void togglezen(const Arg *arg) {
       m->zen_background = None;
     }
   }
-  focus(NULL); arrange(NULL); publishbar();
+  applyappearance(); focus(NULL); arrange(NULL); publishbar();
 }
 
 
@@ -2464,6 +2486,7 @@ void propertynotify(XEvent *e) {
   Window trans;
   XPropertyEvent *ev = &e->xproperty;
 
+  if (ev->window == root && ev->atom == appearanceatom) { applyappearance(); return; }
   if (ev->window == root && ev->atom == xkbrules) {
     grabkeys();
     return;
@@ -3000,6 +3023,7 @@ void setup(void) {
   barcommandatom = XInternAtom(dpy, "_DWM_BAR_COMMAND", False);
   paletteatom = XInternAtom(dpy, DWM_PALETTE_PROPERTY, False);
   dockatom = XInternAtom(dpy, DWM_DOCK_PROPERTY, False);
+  appearanceatom = XInternAtom(dpy, DWM_APPEARANCE_ATOM, False);
   utf8string = XInternAtom(dpy, "UTF8_STRING", False);
   wmatom[WMProtocols] = XInternAtom(dpy, "WM_PROTOCOLS", False);
   wmatom[WMDelete] = XInternAtom(dpy, "WM_DELETE_WINDOW", False);
@@ -3025,6 +3049,7 @@ void setup(void) {
   scheme[LENGTH(colors)] = drw_scm_create(drw, colors[0], 3);
   for (i = 0; i < LENGTH(colors); i++)
     scheme[i] = drw_scm_create(drw, colors[i], 3);
+  applyappearance();
   /* supporting window for NetWMCheck */
   wmcheckwin = XCreateSimpleWindow(dpy, root, 0, 0, 1, 1, 0, 0, 0);
   XChangeProperty(dpy, wmcheckwin, netatom[NetWMCheck], XA_WINDOW, 32,

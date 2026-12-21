@@ -62,6 +62,17 @@ renderer draws only after changes or refreshes; no continuously running GPU
 render loop is required. CUI animations and tooltip timers request frames as needed. Narrow screens hide the left stats
 when space is needed. Multi-monitor support requires dwm built with Xinerama.
 
+Appearance: open the dashboard button in the bar and select the palette icon
+in Control center. Pick Editor, Graphite, Midnight or Ember, use the CUI color
+picker for a custom accent, and review the preview before pressing Apply colors.
+Revert reloads the saved selection. Colors are saved to
+`${XDG_CONFIG_HOME:-$HOME/.config}/dwm/appearance.conf`; applied changes update
+the CUI bar, its panels, the standalone CUI dashboard and dwm's window borders.
+The launcher picks up the saved colors the next time it opens. Zen keeps its
+monochrome palette and uses the chosen colors again when it exits. Application
+themes and the wallpaper are not changed. Rebuild and restart both dwm and the
+bar after upgrading to enable live updates.
+
 Zen mode: click the target button beside the workspace numbers (or press
 Alt+Shift+Z). It applies #e0e0e0 on #0e0e0e to the bar and its popups, hides
 the telemetry and notification interruptions, retains the music controller, and

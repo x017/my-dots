@@ -16,7 +16,6 @@ static void launcher_theme(cui_ctx *ui) {
     style(ui);
     t = cui_theme_get(ui);
     /* The launcher is a single shaped surface, not CUI's overlay-in-a-box. */
-    t->colors[CUI_TOKEN_SURFACE_RAISED] = CUI_RGB(0x181a1e);
     t->colors[CUI_TOKEN_BACKGROUND] = t->colors[CUI_TOKEN_SURFACE_RAISED];
     t->colors[CUI_TOKEN_BORDER] = t->colors[CUI_TOKEN_SURFACE_RAISED];
     t->colors[CUI_TOKEN_SURFACE_MUTED] = t->colors[CUI_TOKEN_SURFACE_RAISED];

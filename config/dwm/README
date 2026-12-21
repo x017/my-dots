@@ -41,6 +41,17 @@ Configuration
 The configuration of dwm is done by creating a custom config.h
 and (re)compiling the source code.
 
+CUI appearance controls
+-----------------------
+Open the CUI bar's dashboard button and choose Appearance (the palette icon).
+The panel previews four dark palettes and offers a CUI accent color picker.
+Apply saves the choice and updates CUI surfaces and focused/unfocused dwm window
+borders; Revert restores the saved choice. The next CUI launcher uses the saved
+palette. Settings are stored in ${XDG_CONFIG_HOME:-$HOME/.config}/dwm/appearance.conf
+and survive restarts. Zen uses its own monochrome colors until it is disabled.
+The controls do not change the wallpaper or the theme of other applications.
+Rebuild and restart both dwm and the bar after upgrading.
+
 Fixed-size application windows
 ------------------------------
 Applications that advertise equal minimum and maximum dimensions through X11

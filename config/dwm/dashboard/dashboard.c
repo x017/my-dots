@@ -124,6 +124,7 @@ int main(void) {
 #endif
     cui_app *app;
     cui_ctx *ui;
+    Display *appearance_display; Atom appearance_atom = None;
     UIState state = { .page = 4 };
     signal(SIGPIPE, SIG_IGN);
     app = cui_app_create(&(cui_app_desc){ .title = "Dwm Control Center", .width = 760, .height = 700,
@@ -131,11 +132,22 @@ int main(void) {
     if (!app) { fprintf(stderr, "dwm-dashboard: could not open an X11 window\n"); return 1; }
     ui = cui_app_ui(app);
     style(ui); ui_fonts_setup(ui);
+    appearance_display = XOpenDisplay(NULL);
+    if (appearance_display) {
+        appearance_atom = XInternAtom(appearance_display, DWM_APPEARANCE_ATOM, False);
+        XSelectInput(appearance_display, DefaultRootWindow(appearance_display), PropertyChangeMask);
+    }
     if (pthread_create(&backend.thread, NULL, worker, NULL) != 0) {
-        fprintf(stderr, "dwm-dashboard: unable to start worker\n"); cui_app_destroy(app); return 1;
+        fprintf(stderr, "dwm-dashboard: unable to start worker\n");
+        if (appearance_display) XCloseDisplay(appearance_display);
+        cui_app_destroy(app); return 1;
     }
     while (cui_app_frame(app)) {
         Snapshot snapshot; DesktopState desktop; bool busy;
+        if (appearance_display) while (XPending(appearance_display)) {
+            XEvent e; XNextEvent(appearance_display, &e);
+            if (e.type == PropertyNotify && e.xproperty.atom == appearance_atom) style(ui);
+        }
         pthread_mutex_lock(&backend.mutex);
         snapshot = backend.state; desktop = backend.desktop; busy = backend.busy;
         pthread_mutex_unlock(&backend.mutex);
@@ -149,6 +161,7 @@ int main(void) {
     pthread_join(backend.thread, NULL);
     wipe(state.password, sizeof state.password);
     wipe(&backend.request, sizeof backend.request);
+    if (appearance_display) XCloseDisplay(appearance_display);
     cui_app_destroy(app);
     return 0;
 }

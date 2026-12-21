@@ -1,3 +1,5 @@
+#include "../appearance.h"
+#include "appearance_notify.h"
 /* CUI control-center widgets shared in behavior with dwm dashboard. */
 typedef struct {
     char selected_wifi[32], selected_bt[32], password[256];
@@ -8,6 +10,10 @@ typedef struct {
     int page, initialized_volume, volume_pending, display_layout, display_scale;
     int initialized_brightness, brightness_pending;
     bool wifi_scanning, bluetooth_scanning;
+    Appearance appearance_draft;
+    cui_color appearance_accent;
+    bool appearance_loaded, zen_active;
+    char appearance_message[160];
 } UIState;
 
 #include "theme.h"
@@ -15,12 +21,12 @@ typedef struct {
 
 /* A fixed sidebar on roomy windows, compact icon navigation on small screens. */
 static void dashboard_nav(cui_ctx *ui, UIState *state, bool compact) {
-    static const char *names[] = {"Overview", "Wi-Fi", "Bluetooth", "Sound", "Display"};
-    static const char *icons[] = {CUI_ICON_LAYOUT_DASHBOARD, CUI_ICON_WIFI, CUI_ICON_LINK, CUI_ICON_VOLUME_2, CUI_ICON_MONITOR};
-    static const int page[] = {4, 0, 1, 2, 3};
+    static const char *names[] = {"Overview", "Wi-Fi", "Bluetooth", "Sound", "Display", "Appearance"};
+    static const char *icons[] = {CUI_ICON_LAYOUT_DASHBOARD, CUI_ICON_WIFI, CUI_ICON_LINK, CUI_ICON_VOLUME_2, CUI_ICON_MONITOR, CUI_ICON_PALETTE};
+    static const int page[] = {4, 0, 1, 2, 3, 5};
     int i;
     cui_box(ui, .dir = compact ? CUI_ROW : CUI_COLUMN, .width = CUI_FILL, .gap = compact ? 3 : 6) {
-        for (i = 0; i < 5; i++) {
+        for (i = 0; i < 6; i++) {
             cui_id_scope(ui, names[i]) {
                 if (cui_button(ui, compact ? "" : names[i], .icon = icons[i], .size = CUI_SIZE_SM,
                                .tooltip = names[i], .width = compact ? CUI_GROW(1) : CUI_FILL, .selected = state->page == page[i])) state->page = page[i];
@@ -144,9 +150,9 @@ static void dashboard_home(cui_ctx *ui, UIState *state, const Snapshot *s, const
 static void device_icon(cui_ctx *ui, const char *icon, bool active) {
     cui_box(ui, .width = CUI_PX(38), .height = CUI_PX(38), .dir = CUI_STACK,
             .align = CUI_ALIGN_CENTER, .justify = CUI_JUSTIFY_CENTER,
-            .radius = 12, .bg = active ? CUI_RGB(0x253b4b) : CUI_RGB(0x20252a)) {
+            .radius = 12, .bg = active ? CUI_COLOR_ACCENT_SUBTLE : CUI_COLOR_SURFACE_MUTED) {
         cui_text(ui, icon, .font = CUI_FONT_ICONS, .size = 17,
-                 .color = active ? CUI_RGB(0x91b9d5) : CUI_RGB(0x8a949e));
+                 .color = active ? CUI_COLOR_INFO : CUI_COLOR_TEXT_MUTED);
     }
 }
 enum { DEVICE_DETAILS = 1, DEVICE_CONNECTION = 2 };
@@ -160,9 +166,9 @@ static int device_header(cui_ctx *ui, const char *icon, const char *name,
         device_icon(ui, icon, active);
         cui_column(ui, .width = CUI_GROW(1), .gap = 2) {
             cui_text(ui, name && name[0] ? name : "Unnamed device", .font = CUI_FONT_MEDIUM,
-                     .size = 14, .color = CUI_RGB(0xe9eff6), .nowrap = true);
+                     .size = 14, .color = CUI_COLOR_FOREGROUND, .nowrap = true);
             cui_text(ui, detail, .size = 11, .nowrap = true,
-                     .color = active ? CUI_RGB(0x91b9d5) : CUI_COLOR_TEXT_SECONDARY);
+                     .color = active ? CUI_COLOR_INFO : CUI_COLOR_TEXT_SECONDARY);
         }
         if (cui_button(ui, connected ? "Disconnect" : "Connect", .size = CUI_SIZE_SM,
                        .variant = connected ? CUI_BUTTON_GHOST : CUI_BUTTON_PRIMARY, .disabled = connection_disabled))
@@ -216,7 +222,7 @@ static void wifi_page(cui_ctx *ui, UIState *state, const Snapshot *s, bool busy)
                  n->signal, secure ? "Secured" : "Open");
         cui_id_scope(ui, n->mac) {
             cui_box(ui, .width = CUI_FILL, .pad_x = 12, .pad_y = 11, .gap = 10,
-                    .radius = 10, .bg = selected ? CUI_RGB(0x1a2026) : CUI_RGB(0x12171b)) {
+                    .radius = 10, .bg = selected ? CUI_COLOR_SURFACE_RAISED : CUI_COLOR_SURFACE) {
                 int action = device_header(ui, CUI_ICON_WIFI, n->ssid, detail, n->active, selected, busy,
                                            n->active, busy || !s->wifi_available || !enabled || (n->active && !s->wifi_device[0]));
                 if (action & DEVICE_DETAILS) {
@@ -281,7 +287,7 @@ static void bluetooth_page(cui_ctx *ui, UIState *state, const Snapshot *s, bool 
                              !s->paired_known ? "Not connected" : d->paired ? "Paired" : "Not paired";
         cui_id_scope(ui, d->mac) {
             cui_box(ui, .width = CUI_FILL, .pad_x = 12, .pad_y = 11, .gap = 10,
-                    .radius = 10, .bg = selected ? CUI_RGB(0x1a2026) : CUI_RGB(0x12171b)) {
+                    .radius = 10, .bg = selected ? CUI_COLOR_SURFACE_RAISED : CUI_COLOR_SURFACE) {
                 bool connected = s->connected_known && d->connected;
                 int action = device_header(ui, CUI_ICON_LINK, d->name, detail, connected, selected, busy,
                                            connected, busy || !s->bluetooth_available || !enabled);
@@ -335,10 +341,11 @@ static void audio_page(cui_ctx *ui, UIState *state, const Snapshot *s, bool busy
 }
 
 #include "desktop_pages.h"
+#include "appearance_page.h"
 
 /* Shared shell keeps the bar popup and the optional CUI dashboard identical. */
 static bool dashboard_shell(cui_ctx *ui, UIState *state, const Snapshot *s, const DesktopState *d, bool busy) {
-    static const char *scroll_ids[] = {"controls-wifi", "controls-bluetooth", "controls-sound", "controls-display", "controls-home"};
+    static const char *scroll_ids[] = {"controls-wifi", "controls-bluetooth", "controls-sound", "controls-display", "controls-home", "controls-appearance"};
     bool close = false, compact = cui_viewport_size(ui).x < 620;
     cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .pad = 14, .gap = 10) {
         cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 10) {
@@ -366,6 +373,7 @@ static bool dashboard_shell(cui_ctx *ui, UIState *state, const Snapshot *s, cons
                 else if (state->page == 1) bluetooth_page(ui, state, s, busy);
                 else if (state->page == 2) audio_page(ui, state, s, busy);
                 else if (state->page == 3) { brightness_control(ui, state, s, busy); display_page(ui, state, d, busy); }
+                else if (state->page == 5) appearance_page(ui, state);
                 else dashboard_home(ui, state, s, d, busy);
             }
         }

@@ -21,7 +21,7 @@ int main(void) {
     for(i=0;i<3;i++) {
         int w=widths[i], compact=w<620; cui_set_viewport(ui,w,650,1); st.page=4; frame(ui,&st); frame(ui,&st);
         nav(ui,&st,"Wi-Fi",compact,0,w); nav(ui,&st,"Display",compact,3,w);
-        nav(ui,&st,"Overview",compact,4,w); nav(ui,&st,"Bluetooth",compact,1,w);
+        nav(ui,&st,"Appearance",compact,5,w); nav(ui,&st,"Overview",compact,4,w); nav(ui,&st,"Bluetooth",compact,1,w);
     }
     cui_destroy(ui); cui_sw_destroy(r); puts("responsive dashboard navigation passed"); return 0;
 }

@@ -81,7 +81,7 @@ typedef struct {
     Window root, win;
     GC gc;
     Atom selection, manager, opcode, orientation, visual, xembed, xembed_info;
-    Atom state_atom, command_atom, wm_atom, xkb_rules, dock_atom, dock_title_atom, dock_utf8_atom;
+    Atom state_atom, command_atom, wm_atom, xkb_rules, dock_atom, dock_title_atom, dock_utf8_atom, appearance_atom;
     unsigned long active, occupied, urgent;
     int zen_mode, zen_supported, zen_background_supported;
     cui_ctx *zen_clock_ui;
@@ -1075,6 +1075,7 @@ static int draw_popup(Bar *b) {
         dock_target = dock_page(ui, b, &dock_close);
         if (dock_close) b->popup_page = -1;
     } else {
+        popup_state.zen_active = b->zen_mode;
         if (dashboard_shell(ui, &popup_state, &b->snapshot, &b->desktop, b->worker_busy)) b->popup_page = -1;
     }
     cui_end_frame(ui);
@@ -1661,6 +1662,7 @@ int main(void) {
     b.state_atom = XInternAtom(b.dpy, "_DWM_BAR_STATE", False);
     b.command_atom = XInternAtom(b.dpy, "_DWM_BAR_COMMAND", False);
     b.wm_atom = XInternAtom(b.dpy, "_NET_SUPPORTING_WM_CHECK", False);
+    b.appearance_atom = XInternAtom(b.dpy, DWM_APPEARANCE_ATOM, False);
     b.dock_atom = XInternAtom(b.dpy, DWM_DOCK_PROPERTY, False);
     b.dock_title_atom = XInternAtom(b.dpy, "_NET_WM_NAME", False);
     b.dock_utf8_atom = XInternAtom(b.dpy, "UTF8_STRING", False);
@@ -1850,6 +1852,11 @@ int main(void) {
                 remove_icon(&b, index); dirty = 1;
             } else if (e.type == PropertyNotify && e.xproperty.window == b.root && e.xproperty.atom == b.state_atom) {
                 close_tooltip(&b); read_workspace(&b); dirty = 1;
+            } else if (e.type == PropertyNotify && e.xproperty.window == b.root && e.xproperty.atom == b.appearance_atom) {
+                for (i = 0; i < b.panel_count; i++) zen_style(b.panels[i].ui, b.zen_mode);
+                if (b.popup_ui) { zen_style(b.popup_ui, b.zen_mode); b.popup_dirty = 1; }
+                if (b.tooltip_ui) { zen_style(b.tooltip_ui, b.zen_mode); draw_tooltip(&b); }
+                dirty = 1;
             } else if (e.type == PropertyNotify && e.xproperty.window == b.root && e.xproperty.atom == b.dock_atom) {
                 if (b.popup && b.popup_dock) { dock_read(&b); b.popup_dirty = 1; }
             } else if (e.type == PropertyNotify && e.xproperty.window == b.root && e.xproperty.atom == b.wm_atom) {
