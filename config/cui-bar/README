@@ -64,14 +64,17 @@ when space is needed. Multi-monitor support requires dwm built with Xinerama.
 
 Zen mode: click the target button beside the workspace numbers (or press
 Alt+Shift+Z). It applies #e0e0e0 on #0e0e0e to the bar and its popups, hides
-the telemetry and music/notification strip, and keeps only workspaces 1–3
-available on each monitor. Your other windows and their tags are not moved or
-deleted: exit Zen mode to return to the previous workspace views. Applications
-newly opened with rules for workspaces 4–9 appear on the current focus
-workspace instead. Music and notifications continue running; this does not
-change Dunst, wallpaper, or the theme inside other apps. The dashboard's
-right-click still opens music and notifications. Rebuild and restart both dwm
-and the bar; the button appears once the updated dwm is running.
+the telemetry and notification interruptions, retains the music controller, and
+keeps only workspaces 1–3 available on each monitor. A centered CUI dot-display
+clock on a plain #0e0e0e background temporarily covers the wallpaper on each
+monitor. Exit Zen to reveal your original wallpaper and return to the previous
+workspace views; no wallpaper files or settings are changed. Your existing
+windows and tags are not moved or deleted. Applications newly opened with rules
+for workspaces 4–9 appear on the current focus workspace instead. Notifications
+continue running and the theme inside other apps is unchanged. The background
+requires X11 Shape input support; if unavailable, the wallpaper remains visible
+and an error is logged. Rebuild and restart both dwm and the bar; the button
+appears once the updated dwm is running.
 
 The island uses `playerctl` and an MPRIS-compatible player for track metadata
 and previous/play-pause/next controls. When several players are open, it uses

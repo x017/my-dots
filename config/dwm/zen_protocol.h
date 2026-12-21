@@ -1,9 +1,11 @@
 #ifndef DWM_ZEN_PROTOCOL_H
 #define DWM_ZEN_PROTOCOL_H
 #define DWM_ZEN_COMMAND 7
+#define DWM_ZEN_BACKGROUND_COMMAND 8
 #define DWM_BAR_FLAG_FULLSCREEN 1u
 #define DWM_BAR_FLAG_ZEN 2u
 #define DWM_BAR_FLAG_ZEN_SUPPORTED 4u
+#define DWM_BAR_FLAG_ZEN_BACKGROUND 8u
 #define DWM_ZEN_TAGS 3u
 #define DWM_ZEN_MASK 7u
 /* Existing hidden workspaces retain their tags and are restored on exit. */

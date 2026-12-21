@@ -370,5 +370,8 @@ Zen mode can be toggled with Alt+Shift+Z or the target button in the CUI bar.
 It temporarily limits each monitor to workspaces 1–3 and restores the previous
 workspace views when disabled. Existing windows keep their tags; applications
 opened while Zen mode is active are kept on an available workspace. The bar
-and its popups use a quiet #e0e0e0 / #0e0e0e palette; external applications
-and notification delivery are unchanged. Rebuild and restart dwm and the bar.
+and its popups use a quiet #e0e0e0 / #0e0e0e palette, with music controls
+still available. A temporary CUI dot clock background covers the wallpaper on
+each monitor and disappears on exit without changing the wallpaper. The
+background requires the X11 Shape extension. External applications and
+notification delivery are unchanged. Rebuild and restart dwm and the bar.

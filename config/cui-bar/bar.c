@@ -71,7 +71,10 @@ typedef struct {
 typedef struct { Window win; int selected, urgent; char title[160], class_name[96]; } DockItem;
 typedef struct { DockItem items[DWM_DOCK_MAX_WINDOWS]; int available, count, truncated; } DockData;
 typedef struct { Window win; int mapped; } TrayIcon;
-typedef struct { Window win; int id, x, y, width, height, mapped, fullscreen; unsigned long active, occupied, urgent; cui_ctx *ui; } Panel;
+typedef struct { Window win, zen_bg; int id, x, y, width, height, mapped, fullscreen;
+    int bg_x, bg_y, bg_width, bg_height, bg_shape_failed, bg_color_allocated;
+    unsigned long bg_pixel; char bg_clock[32];
+    unsigned long active, occupied, urgent; cui_ctx *ui; } Panel;
 typedef struct {
     Display *dpy;
     int screen, width;
@@ -80,7 +83,8 @@ typedef struct {
     Atom selection, manager, opcode, orientation, visual, xembed, xembed_info;
     Atom state_atom, command_atom, wm_atom, xkb_rules, dock_atom, dock_title_atom, dock_utf8_atom;
     unsigned long active, occupied, urgent;
-    int zen_mode, zen_supported;
+    int zen_mode, zen_supported, zen_background_supported;
+    cui_ctx *zen_clock_ui;
     int mx, my, mw, tag_count, worker_fd, worker_busy, worker_completed, worker_waiting;
     Panel panels[16]; int panel_count, current;
     Snapshot snapshot;
@@ -468,6 +472,9 @@ static void close_popup(Bar *b);
 static void close_tooltip(Bar *b);
 static void style(cui_ctx *ui);
 static void zen_style(cui_ctx *ui, int enabled);
+static void zen_background_sync(Bar *b, Panel *p, int x, int y, int width, int height);
+static void zen_background_destroy(Bar *b, Panel *p);
+static int zen_background_draw(Bar *b, Panel *p);
 /* Accept the old geometry-only protocol too, so upgrading the bar first is safe. */
 static int workspace_header(const unsigned long *v, unsigned long n, int *count, int *stride) {
     if (n < 3 || (v[0] != 2 && v[0] != 3)) return 0;
@@ -486,6 +493,7 @@ static void read_workspace(Bar *b) {
         b->tag_count = v[2] > 9 ? 9 : (int)v[2];
         b->zen_supported = stride == 9 && (v[3 + 8] & DWM_BAR_FLAG_ZEN_SUPPORTED);
         b->zen_mode = b->zen_supported && (v[3 + 8] & DWM_BAR_FLAG_ZEN);
+        b->zen_background_supported = stride == 9 && (v[3 + 8] & DWM_BAR_FLAG_ZEN_BACKGROUND);
         if (b->popup_ui) zen_style(b->popup_ui, b->zen_mode);
         if (b->tooltip_ui) zen_style(b->tooltip_ui, b->zen_mode);
         for (i = 0; i < count; i++) {
@@ -510,6 +518,8 @@ static void read_workspace(Bar *b) {
             }
             if (p->ui) zen_style(p->ui, b->zen_mode);
             p->id = (int)v[at]; p->fullscreen = stride == 9 && (v[at + 8] & 1);
+            zen_background_sync(b, p, (int32_t)v[at + 4], (int32_t)v[at + 5], (int)v[at + 6], (int)v[at + 7]);
+            if (old_id != p->id && p->zen_bg) send_command(b, DWM_ZEN_BACKGROUND_COMMAND, (long)p->zen_bg, p->id);
             p->active = v[at + 1]; p->occupied = v[at + 2]; p->urgent = v[at + 3];
             p->x = (int32_t)v[at + 4]; p->y = (int32_t)v[at + 5] + TOP_GAP;
             p->width = (int)v[at + 6]; p->height = (int)v[at + 7] - TOP_GAP;
@@ -530,9 +540,10 @@ static void read_workspace(Bar *b) {
             if (is_new || old_id != p->id || was_uninitialized || old_x != p->x || old_y != p->y || old_width != p->width) send_command(b, 2, (long)p->win, p->id);
         }
         for (i = count; i < b->panel_count; i++) {
+            zen_background_destroy(b, &b->panels[i]);
             XDestroyWindow(b->dpy, b->panels[i].win);
             if (b->panels[i].ui) cui_destroy(b->panels[i].ui);
-            b->panels[i].ui = NULL;
+            memset(&b->panels[i], 0, sizeof b->panels[i]);
         }
         b->panel_count = count;
         use_panel(b, 0); position_icons(b);
@@ -719,6 +730,8 @@ static void zen_style(cui_ctx *ui, int enabled) {
     t->colors[CUI_TOKEN_ACTIVE] = CUI_RGBA(0xe0e0e01b);
     t->colors[CUI_TOKEN_FOCUS_RING] = CUI_RGB(0xe0e0e0);
 }
+
+#include "zen_background.h"
 
 /* Focus normally instead of grabbing the keyboard, so dwm's global key
  * bindings remain available. Never override focus after the user switched. */
@@ -1159,7 +1172,7 @@ static Layout layout(const Bar *b) {
         l.stats = !b->zen_mode && right_limit - left >= 470;
         l.weather = l.stats && b->weather.configured && right_limit - left >= 545;
         if (l.stats) left = l.tags + b->tag_count * 28 + 22 + 296 + (l.weather ? 75 : 0);
-        l.island_width = b->zen_mode ? 0 : right_limit - left;
+        l.island_width = right_limit - left;
         if (l.island_width > 320) l.island_width = 320;
         if (l.island_width < 28) l.island_width = 0;
         l.island = (b->width - l.island_width) / 2;
@@ -1247,16 +1260,6 @@ static int bar_frame(cui_ctx *ui, Bar *b) {
             if (cui_icon_button(ui, CUI_ICON_TARGET, .size = CUI_SIZE_SM, .selected = b->zen_mode)) action = BAR_ZEN;
             x += 22;
         }
-        if (b->zen_mode && l.tray - x >= 130) {
-            int center = (b->width - 90) / 2;
-            if (center < x + 10) center = x + 10;
-            if (center + 90 <= l.tray - 4) {
-                bar_space(ui, center - x);
-                cui_text(ui, "FOCUS", .width = CUI_PX(90), .align = CUI_TEXT_CENTER,
-                         .font = CUI_FONT_MONO, .size = 11, .color = CUI_COLOR_TEXT_MUTED);
-                x = center + 90;
-            }
-        }
         if (l.stats) {
             int sx = l.tags + b->tag_count * 28 + 22;
             bar_space(ui, sx - x); x = sx;
@@ -1278,13 +1281,13 @@ static int bar_frame(cui_ctx *ui, Bar *b) {
             int body = l.island_width - (l.island_width >= 100 ? 66 : 0);
             double now = island_now();
             bar_space(ui, l.island - x); x = l.island;
-            if (b->island_notice_until > now && b->island_live && b->live_seen)
+            if (!b->zen_mode && b->island_notice_until > now && b->island_live && b->live_seen)
                 snprintf(text, sizeof text, "%s: %s", b->live_notice.app[0] ? b->live_notice.app : "Notification", b->live_notice.title);
-            else if (b->island_notice_until > now && b->island_live) strcpy(text, "New notification");
-            else if (b->island_notice_until > now && b->island.notice_count)
+            else if (!b->zen_mode && b->island_notice_until > now && b->island_live) strcpy(text, "New notification");
+            else if (!b->zen_mode && b->island_notice_until > now && b->island.notice_count)
                 snprintf(text, sizeof text, "%s: %s", b->island.notices[0].app[0] ? b->island.notices[0].app : "Notification", b->island.notices[0].title);
             else if (b->island.player_available) snprintf(text, sizeof text, "%s%s%s", b->island.artist, b->island.artist[0] ? " / " : "", b->island.title);
-            else strcpy(text, b->island.notifications_available ? "No music playing" : "No player / Dunst");
+            else strcpy(text, b->zen_mode || b->island.notifications_available ? "No music playing" : "No player / Dunst");
             cui_row(ui, .width = CUI_PX(l.island_width), .height = CUI_PX(24), .align = CUI_ALIGN_CENTER,
                     .bg = CUI_COLOR_SURFACE_RAISED, .radius = 8, .clip = true) {
                 cui_box(ui, .dir = CUI_STACK, .width = CUI_PX(body), .height = CUI_PX(22),
@@ -1295,10 +1298,10 @@ static int bar_frame(cui_ctx *ui, Bar *b) {
                             .pad_x = 5, .gap = 5, .clip = true) {
                         if (body >= 75 && b->album_texture && b->island.player_available)
                             cui_avatar(ui, b->island.title, .size = 18, .image = b->album_texture, .square = true);
-                        else cui_icon(ui, (b->island.active_count || b->island_notice_until > now) ? CUI_ICON_BELL : CUI_ICON_MUSIC, 13, CUI_COLOR_INFO);
+                        else cui_icon(ui, (!b->zen_mode && (b->island.active_count || b->island_notice_until > now)) ? CUI_ICON_BELL : CUI_ICON_MUSIC, 13, CUI_COLOR_INFO);
                         if (body >= 50) {
                             int count = b->island.active_count ? b->island.active_count : b->island.history_count;
-                            if (b->island.notifications_available && count > 0) {
+                            if (!b->zen_mode && b->island.notifications_available && count > 0) {
                                 snprintf(fitted, sizeof fitted, "%d · %.480s", count > 99 ? 99 : count, text);
                                 cui_text(ui, bar_scroll_text(ui, fitted, body - 28, now, b->island.playing || b->island_notice_until > now),
                                          .width = CUI_FILL, .size = 11, .nowrap = true, .color = CUI_COLOR_TEXT_SECONDARY);
@@ -1693,7 +1696,11 @@ int main(void) {
     while (running) {
         fd_set fds; int xfd = ConnectionNumber(b.dpy), maxfd = xfd, ready;
         struct timeval timeout; time_t now = time(NULL);
-        if (now >= next_stats) { read_stats(&b); next_stats = now + 1; dirty = 1; }
+        if (now >= next_stats) {
+            read_stats(&b); next_stats = now + 1; dirty = 1;
+            for (i = 0; i < b.panel_count; i++) if (b.panels[i].zen_bg && strcmp(b.panels[i].bg_clock, b.clock))
+                zen_background_draw(&b, &b.panels[i]);
+        }
         if (dirty) {
             for (i = 0; i < b.panel_count; i++) {
                 use_panel(&b, i);
@@ -1713,7 +1720,7 @@ int main(void) {
         if (b.album_fd >= 0) { FD_SET(b.album_fd, &fds); if (b.album_fd > maxfd) maxfd = b.album_fd; }
         if (b.weather_fd >= 0) { FD_SET(b.weather_fd, &fds); if (b.weather_fd > maxfd) maxfd = b.weather_fd; }
         timeout.tv_sec = next_stats > now ? next_stats - now : 0; timeout.tv_usec = 0;
-        if (!b.zen_mode && (b.island.playing || b.island_notice_until > island_now()) && timeout.tv_sec > 0) { timeout.tv_sec = 0; timeout.tv_usec = 33333; }
+        if ((b.island.playing || (!b.zen_mode && b.island_notice_until > island_now())) && timeout.tv_sec > 0) { timeout.tv_sec = 0; timeout.tv_usec = 33333; }
         else if (b.popup && b.worker_busy && (popup_state.wifi_scanning || popup_state.bluetooth_scanning) && timeout.tv_sec > 0) {
             timeout.tv_sec = 0; timeout.tv_usec = 50000;
         } else if (b.popup && timeout.tv_sec > 0) { timeout.tv_sec = 0; timeout.tv_usec = 250000; }
@@ -1726,7 +1733,7 @@ int main(void) {
         if (ready == 0 && b.popup) b.popup_dirty = 1;
         if (ready == 0 && b.tooltip && (cui_needs_redraw(b.tooltip_ui) || cui_next_wakeup(b.tooltip_ui) >= 0))
             if (!draw_tooltip(&b)) close_tooltip(&b);
-        if (ready == 0 && !b.zen_mode && (b.island.playing || b.island_notice_until > island_now())) dirty = 1;
+        if (ready == 0 && (b.island.playing || (!b.zen_mode && b.island_notice_until > island_now()))) dirty = 1;
         if (ready < 0 && errno != EINTR) { fprintf(stderr, "cui-bar: select: %s\n", strerror(errno)); result = 1; break; }
         if (ready > 0 && b.weather_fd >= 0 && FD_ISSET(b.weather_fd, &fds)) {
             Weather weather; ssize_t n = recv(b.weather_fd, &weather, sizeof weather, 0);
@@ -1798,6 +1805,12 @@ int main(void) {
             XEvent e; int index;
             XNextEvent(b.dpy, &e);
             if (b.popup && e.xany.window == b.popup) { popup_event(&b, &e); continue; }
+            if (e.type == Expose && e.xexpose.count == 0) {
+                int bg_index;
+                for (bg_index = 0; bg_index < b.panel_count; bg_index++)
+                    if (b.panels[bg_index].zen_bg == e.xexpose.window) { zen_background_draw(&b, &b.panels[bg_index]); break; }
+                if (bg_index < b.panel_count) continue;
+            }
             if (e.type == Expose && e.xexpose.window == b.tooltip && e.xexpose.count == 0) { if (!draw_tooltip(&b)) close_tooltip(&b); }
             else if ((e.type == MotionNotify || e.type == EnterNotify || e.type == LeaveNotify ||
                       e.type == ButtonPress || e.type == ButtonRelease) && (index = panel_index(&b, e.xany.window)) >= 0) {
@@ -1842,6 +1855,7 @@ int main(void) {
                 if (b.popup && b.popup_dock) { dock_read(&b); b.popup_dirty = 1; }
                 for (i = 0; i < b.panel_count; i++) {
                     send_command(&b, 2, (long)b.panels[i].win, b.panels[i].id);
+                    if (b.panels[i].zen_bg) send_command(&b, DWM_ZEN_BACKGROUND_COMMAND, (long)b.panels[i].zen_bg, b.panels[i].id);
                 }
             } else if (e.type == PropertyNotify && (index = icon_index(&b, e.xproperty.window)) >= 0 && e.xproperty.atom == b.xembed_info) {
                 int mapped = icon_mapped(&b, b.icons[index].win);
@@ -1868,9 +1882,11 @@ cleanup:
     }
     if (b.ui && b.album_texture) cui_image_destroy(b.ui, b.album_texture);
     for (i = 0; i < b.panel_count; i++) {
+        zen_background_destroy(&b, &b.panels[i]);
         if (b.panels[i].win) XDestroyWindow(b.dpy, b.panels[i].win);
         if (i && b.panels[i].ui) cui_destroy(b.panels[i].ui);
     }
+    if (b.zen_clock_ui) cui_destroy(b.zen_clock_ui);
     if (b.ui) cui_destroy(b.ui);
     if (b.renderer) cui_sw_destroy(b.renderer);
     if (b.gc) XFreeGC(b.dpy, b.gc);

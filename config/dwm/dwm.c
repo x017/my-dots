@@ -154,7 +154,7 @@ struct Monitor {
   float mfact;
   int nmaster;
   int num;
-  Window externalbar;
+  Window externalbar, zen_background;
   int externalbarheight;
   int mx, my, mw, mh; /* screen size */
   int wx, wy, ww, wh; /* window area  */
@@ -346,7 +346,7 @@ static void publishbar(void) {
     }
     data[at + 4] = (unsigned long)m->mx; data[at + 5] = (unsigned long)m->my;
     data[at + 6] = m->mw; data[at + 7] = m->mh;
-    data[at + 8] = DWM_BAR_FLAG_ZEN_SUPPORTED | (zen_mode ? DWM_BAR_FLAG_ZEN : 0) |
+    data[at + 8] = DWM_BAR_FLAG_ZEN_SUPPORTED | DWM_BAR_FLAG_ZEN_BACKGROUND | (zen_mode ? DWM_BAR_FLAG_ZEN : 0) |
       (m->sel && ISVISIBLE(m->sel) && m->sel->isfullscreen ? DWM_BAR_FLAG_FULLSCREEN : 0);
   }
   data[1] = n;
@@ -364,6 +364,7 @@ static void togglezen(const Arg *arg) {
       zen_enter(&m->zen_saved, m->tagset, m->seltags);
     } else {
       zen_leave(&m->zen_saved, m->tagset, &m->seltags);
+      m->zen_background = None;
     }
   }
   focus(NULL); arrange(NULL); publishbar();
@@ -1694,6 +1695,16 @@ void clientmessage(XEvent *e) {
         if (selmon != m) { unfocus(selmon->sel, 1); selmon = m; focus(NULL); }
         view(&arg);
       }
+    } else if (cme->data.l[0] == DWM_ZEN_BACKGROUND_COMMAND && m && zen_mode) {
+      XWindowAttributes a; Window w = (Window)(uint32_t)cme->data.l[1], root, parent, *children = NULL;
+      unsigned int nchildren;
+      if (w && XGetWindowAttributes(dpy, w, &a) && a.override_redirect && a.class == InputOutput &&
+          a.x == m->mx && a.y == m->my && a.width == m->mw && a.height == m->mh &&
+          XQueryTree(dpy, w, &root, &parent, &children, &nchildren) && parent == RootWindow(dpy, screen)) {
+        m->zen_background = w;
+        XLowerWindow(dpy, w);
+      }
+      if (children) XFree(children);
     } else if (cme->data.l[0] == DWM_ZEN_COMMAND && m && (cme->data.l[1] == 0 || cme->data.l[1] == 1)) {
       if (zen_mode != cme->data.l[1]) togglezen(NULL);
     } else if (cme->data.l[0] == DWM_DOCK_FOCUS_COMMAND && m) {
@@ -1875,11 +1886,13 @@ void destroynotify(XEvent *e) {
 
   {
     Monitor *m;
-    for (m = mons; m; m = m->next)
+    for (m = mons; m; m = m->next) {
+      if (ev->window == m->zen_background) m->zen_background = None;
       if (ev->window == m->externalbar) {
         m->externalbar = None; m->externalbarheight = 0;
         updateworkarea(m); arrange(m); publishbar();
       }
+    }
   }
   if ((c = wintoclient(ev->window)))
     unmanage(c, 1);
@@ -2625,6 +2638,11 @@ void restack(Monitor *m) {
   if (m->lt[m->sellt]->arrange)
     for (c = m->stack; c; c = c->snext)
       if (!c->isfloating && ISVISIBLE(c)) XLowerWindow(dpy, c->win);
+  /* Tiled clients are lowered above; keep every Zen background below them. */
+  if (zen_mode) {
+    Monitor *bg;
+    for (bg = mons; bg; bg = bg->next) if (bg->zen_background) XLowerWindow(dpy, bg->zen_background);
+  }
   XSync(dpy, False);
   while (XCheckMaskEvent(dpy, EnterWindowMask, &ev))
     ;
