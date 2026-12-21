@@ -38,6 +38,7 @@
 #include <locale.h>
 #include <limits.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -52,8 +53,12 @@
 #endif /* XINERAMA */
 #include <X11/Xft/Xft.h>
 
+#include "appearance.h"
+#include "palette_protocol.h"
+#include "zen_protocol.h"
 #include "drw.h"
 #include "util.h"
+#include "lock_screen.h"
 
 /* macros */
 #define BUTTONMASK (ButtonPressMask | ButtonReleaseMask)
@@ -150,7 +155,7 @@ struct Monitor {
   float mfact;
   int nmaster;
   int num;
-  Window externalbar;
+  Window externalbar, zen_background;
   int externalbarheight;
   int mx, my, mw, mh; /* screen size */
   int wx, wy, ww, wh; /* window area  */
@@ -159,6 +164,7 @@ struct Monitor {
   unsigned int seltags;
   unsigned int sellt;
   unsigned int tagset[2];
+  ZenSaved zen_saved;
   Client *clients;
   Client *sel;
   Client *stack;
@@ -178,11 +184,16 @@ typedef struct {
 /* function declarations */
 static void alttab(const Arg *arg);
 static void wallpaperswitcher(const Arg *arg);
+static void screenshotmonitor(const Arg *arg);
+static void screenshotarea(const Arg *arg);
 static void togglekeyboardgroup(const Arg *arg);
+static void lockscreen(const Arg *arg);
 static void displaymodeswitcher(const Arg *arg);
 static void dashboardnative(const Arg *arg);
+static void dashboardcontrol(const Arg *arg);
 #ifdef DWM_CUI
 static void dashboardcui(const Arg *arg);
+static void applauncher(const Arg *arg);
 #endif
 static void monitorswitcher(const Arg *arg);
 static void applyrules(Client *c);
@@ -288,8 +299,10 @@ static int sw, sh; /* X display screen geometry width, height */
 static int bh;     /* bar height */
 static int (*xerrorxlib)(Display *, XErrorEvent *);
 static unsigned int numlockmask = 0;
-static Atom xkbrules, barstateatom, barcommandatom;
+static Atom xkbrules, barstateatom, barcommandatom, paletteatom, dockatom, appearanceatom;
 static void publishbar(void);
+static void togglezen(const Arg *arg);
+static int zen_mode;
 static void (*handler[LASTEvent])(XEvent *) = {
     [ButtonPress] = buttonpress,
     [ClientMessage] = clientmessage,
@@ -315,14 +328,38 @@ static Window root, wmcheckwin;
 
 /* configuration, allows nested code to access above variables */
 #include "config.h"
+#include "keymap_export.h"
+#include "dock_export.h"
 
-/* IPC v3 adds one per-monitor flag for a selected, visible fullscreen client. */
+/* Recolor existing clients as well as windows opened later. The config is
+ * validated before allocating Xft colors; defaults remain unchanged until a
+ * user explicitly saves an appearance. */
+static void applyappearance(void) {
+  Appearance a; int configured = appearance_load(&a); char normal[8], selected[8];
+  const char *n = norm_border, *s = sel_border; Clr norm, sel; Monitor *m; Client *c;
+  if (zen_mode) { n = "#222222"; s = "#e0e0e0"; }
+  else if (configured) {
+    snprintf(normal, sizeof normal, "#%06x", appearance_presets[a.preset].border);
+    snprintf(selected, sizeof selected, "#%06x", a.accent);
+    n = normal; s = selected;
+  }
+  drw_clr_create(drw, &norm, n); drw_clr_create(drw, &sel, s);
+  drw_clr_free(drw, &scheme[SchemeNorm][ColBorder]);
+  drw_clr_free(drw, &scheme[SchemeSel][ColBorder]);
+  scheme[SchemeNorm][ColBorder] = norm; scheme[SchemeSel][ColBorder] = sel;
+  for (m = mons; m; m = m->next)
+    for (c = m->clients; c; c = c->next)
+      XSetWindowBorder(dpy, c->win, scheme[(m == selmon && c == m->sel) ? SchemeSel : SchemeNorm][ColBorder].pixel);
+}
+
+/* IPC v3 publishes fullscreen and Zen capability/state flags per monitor. */
 static void publishbar(void) {
-  unsigned long data[3 + 16 * 9] = {3, 0, LENGTH(tags)};
+  unsigned long data[3 + 16 * 9] = {3, 0, 0};
   Monitor *m;
   Client *c;
   int n = 0;
   if (!barstateatom) return;
+  data[2] = zen_mode ? DWM_ZEN_TAGS : LENGTH(tags);
   for (m = mons; m && n < 16; m = m->next, n++) {
     int at = 3 + n * 9;
     data[at] = m->num; data[at + 1] = m->tagset[m->seltags];
@@ -332,10 +369,28 @@ static void publishbar(void) {
     }
     data[at + 4] = (unsigned long)m->mx; data[at + 5] = (unsigned long)m->my;
     data[at + 6] = m->mw; data[at + 7] = m->mh;
-    data[at + 8] = m->sel && ISVISIBLE(m->sel) && m->sel->isfullscreen ? 1 : 0;
+    data[at + 8] = DWM_BAR_FLAG_ZEN_SUPPORTED | DWM_BAR_FLAG_ZEN_BACKGROUND | (zen_mode ? DWM_BAR_FLAG_ZEN : 0) |
+      (m->sel && ISVISIBLE(m->sel) && m->sel->isfullscreen ? DWM_BAR_FLAG_FULLSCREEN : 0);
   }
   data[1] = n;
   XChangeProperty(dpy, root, barstateatom, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)data, 3 + n * 9);
+  publishdock();
+}
+
+/* Toggle all monitors together, leaving existing client tags untouched. */
+static void togglezen(const Arg *arg) {
+  Monitor *m;
+  (void)arg;
+  zen_mode = !zen_mode;
+  for (m = mons; m; m = m->next) {
+    if (zen_mode) {
+      zen_enter(&m->zen_saved, m->tagset, m->seltags);
+    } else {
+      zen_leave(&m->zen_saved, m->tagset, &m->seltags);
+      m->zen_background = None;
+    }
+  }
+  applyappearance(); focus(NULL); arrange(NULL); publishbar();
 }
 
 
@@ -399,6 +454,11 @@ switcherpreview(Drw *d, Window win, int x, int y, int w, int h)
   return ok && !switcher_xerror_seen;
 }
 
+/* Start the lock in a child after preparing XKB; never block dwm. */
+void lockscreen(const Arg *arg) {
+  lock_screen_start(dpy, (const char *const *)arg->v);
+}
+
 /* Switch the XKB group directly; unlike an external helper this does not
  * race an XKB grp:win_space_toggle binding for the same key. grabkeys()
  * lets XKB handle the shortcut when that option is already configured. */
@@ -427,7 +487,40 @@ dashboardcui(const Arg *arg)
     _exit(dashboard_cui_main());
   }
 }
+
+/* The command-palette application launcher, also a forked child. */
+extern int launcher_cui_main(void);
+static void
+applauncher(const Arg *arg)
+{
+  (void)arg;
+  if (fork() == 0) {
+    close(ConnectionNumber(dpy));
+    setsid();
+    signal(SIGCHLD, SIG_DFL);
+    _exit(launcher_cui_main());
+  }
+}
 #endif
+
+/* Open the running CUI bar's control panel on the focused monitor. */
+static void dashboardcontrol(const Arg *arg) {
+  XEvent event;
+  if (selmon && selmon->externalbar) {
+    memset(&event, 0, sizeof event);
+    event.xclient.type = ClientMessage; event.xclient.window = selmon->externalbar;
+    event.xclient.message_type = XInternAtom(dpy, "_DWM_OPEN_CONTROL_CENTER", False);
+    event.xclient.format = 32;
+    XSendEvent(dpy, selmon->externalbar, False, NoEventMask, &event);
+    XFlush(dpy); return;
+  }
+#ifdef DWM_CUI
+  dashboardcui(arg);
+#else
+  { static const char *const command[] = {"dwm-dashboard", NULL}; Arg fallback = {.v = command};
+    (void)arg; spawn(&fallback); }
+#endif
+}
 
 /* A small native list picker used by the display mode switcher. */
 static int
@@ -497,6 +590,8 @@ displaypick(const char *title, char **items, int count)
   drw_scm_free(d, normal, 3); drw_scm_free(d, selected, 3); drw_scm_free(d, head, 3); drw_free(d);
   return result;
 }
+
+#include "screenshot.h"
 
 /* The same three-column format used by the original refreshmenu script. */
 static int
@@ -1158,7 +1253,7 @@ void alttab(const Arg *arg) {
     count = 0;
     for (i = 0; i < n; i++) {
       c = wintoclient(wins[i]);
-      if (c && c->mon == m && (!filter || (c->tags & filter))) list[count++] = wins[i];
+      if (c && c->mon == m && (!zen_mode || (c->tags & DWM_ZEN_MASK)) && (!filter || (c->tags & filter))) list[count++] = wins[i];
     }
     if (choice >= (int)count) choice = count ? count - 1 : 0;
     start = count && choice >= (int)visible ? choice - visible + 1 : 0;
@@ -1254,7 +1349,7 @@ void alttab(const Arg *arg) {
   free(wins); free(list); free(damage);
   if (c && c->mon == selmon) {
     if (!ISVISIBLE(c)) { Arg a = {.ui = c->tags}; view(&a); }
-    focus(c); restack(selmon);
+    if (ISVISIBLE(c)) { focus(c); restack(selmon); }
   }
 }
 
@@ -1612,6 +1707,8 @@ void cleanup(void) {
   XSetInputFocus(dpy, PointerRoot, RevertToPointerRoot, CurrentTime);
   XDeleteProperty(dpy, root, netatom[NetActiveWindow]);
   XDeleteProperty(dpy, root, barstateatom);
+  XDeleteProperty(dpy, root, paletteatom);
+  XDeleteProperty(dpy, root, dockatom);
 }
 
 void cleanupmon(Monitor *mon) {
@@ -1639,6 +1736,49 @@ void clientmessage(XEvent *e) {
         Arg arg = { .ui = mask };
         if (selmon != m) { unfocus(selmon->sel, 1); selmon = m; focus(NULL); }
         view(&arg);
+      }
+    } else if (cme->data.l[0] == DWM_ZEN_BACKGROUND_COMMAND && m && zen_mode) {
+      XWindowAttributes a; Window w = (Window)(uint32_t)cme->data.l[1], root, parent, *children = NULL;
+      unsigned int nchildren;
+      if (w && XGetWindowAttributes(dpy, w, &a) && a.override_redirect && a.class == InputOutput &&
+          a.x == m->mx && a.y == m->my && a.width == m->mw && a.height == m->mh &&
+          XQueryTree(dpy, w, &root, &parent, &children, &nchildren) && parent == RootWindow(dpy, screen)) {
+        m->zen_background = w;
+        XLowerWindow(dpy, w);
+      }
+      if (children) XFree(children);
+    } else if (cme->data.l[0] == DWM_ZEN_COMMAND && m && (cme->data.l[1] == 0 || cme->data.l[1] == 1)) {
+      if (zen_mode != cme->data.l[1]) togglezen(NULL);
+    } else if (cme->data.l[0] == DWM_DOCK_FOCUS_COMMAND && m) {
+      Client *target = wintoclient((Window)(uint32_t)cme->data.l[1]);
+      /* Reject stale or hidden windows, cross-monitor targets, and attempts to
+       * bypass dwm's fullscreen focus lock. No arbitrary X window is focused. */
+      if (target && dock_focus_allowed(target->mon == m, ISVISIBLE(target),
+          lockfullscreen && m->sel && m->sel->isfullscreen, m->sel == target)) {
+        if (selmon != m) { unfocus(selmon->sel, 1); selmon = m; }
+        focus(target); restack(m);
+      }
+    } else if (cme->data.l[0] == DWM_BAR_PALETTE_COMMAND) {
+      long action = cme->data.l[1];
+      Arg arg = {0};
+      int has_cui = 0;
+#ifdef DWM_CUI
+      has_cui = 1;
+#endif
+      /* Fixed allowlist only. Never evaluate a command string from X11. */
+      if (!palette_action_valid(action, LENGTH(tags), has_cui)) return;
+      if (action >= PALETTE_VIEW_BASE && action < PALETTE_VIEW_BASE + (long)LENGTH(tags)) {
+        arg.ui = 1u << (action - PALETTE_VIEW_BASE); view(&arg);
+      } else switch (action) {
+        case PALETTE_NATIVE_DASHBOARD: dashboardnative(&arg); break;
+#ifdef DWM_CUI
+        case PALETTE_CUI_DASHBOARD: dashboardcui(&arg); break;
+#endif
+        case PALETTE_WALLPAPER: wallpaperswitcher(&arg); break;
+        case PALETTE_DISPLAY: displaymodeswitcher(&arg); break;
+        case PALETTE_LOCK: arg.v = lockcmd; lockscreen(&arg); break;
+        case PALETTE_POWER: arg.v = powercmd; spawn(&arg); break;
+        default: break;
       }
     } else if (cme->data.l[0] == 2 && m) {
       XWindowAttributes a;
@@ -1736,6 +1876,12 @@ void configurerequest(XEvent *e) {
         c->oldh = c->h;
         c->h = ev->height;
       }
+      /* Floating clients normally control their geometry. A fixed-size client
+       * must not be stretched by a later ConfigureRequest, however. */
+      if (c->isfixed && !c->isfullscreen) {
+        c->w = c->minw;
+        c->h = c->minh;
+      }
       if ((c->x + c->w) > m->mx + m->mw && c->isfloating)
         c->x = m->mx + (m->mw / 2 - WIDTH(c) / 2); /* center in x direction */
       if ((c->y + c->h) > m->my + m->mh && c->isfloating)
@@ -1765,6 +1911,7 @@ Monitor *createmon(void) {
 
   m = ecalloc(1, sizeof(Monitor));
   m->tagset[0] = m->tagset[1] = 1;
+  m->zen_saved.tagset[0] = m->zen_saved.tagset[1] = 1;
   m->mfact = mfact;
   m->nmaster = nmaster;
   m->gappx = gappx;
@@ -1781,12 +1928,13 @@ void destroynotify(XEvent *e) {
 
   {
     Monitor *m;
-    for (m = mons; m; m = m->next)
+    for (m = mons; m; m = m->next) {
+      if (ev->window == m->zen_background) m->zen_background = None;
       if (ev->window == m->externalbar) {
         m->externalbar = None; m->externalbarheight = 0;
         updateworkarea(m); arrange(m); publishbar();
-        break;
       }
+    }
   }
   if ((c = wintoclient(ev->window)))
     unmanage(c, 1);
@@ -2061,28 +2209,7 @@ void grabbuttons(Client *c, int focused) {
 
 /* setxkbmap publishes five NUL-separated strings on the root window. If
  * XKB already owns Win+Space, leave the key ungrabbed so it cannot toggle
- * twice. No existing keyboard options or startup files are modified. */
-static int
-xkbwinspaceoption(const unsigned char *data, size_t length)
-{
-  size_t start = 0, end;
-  int field;
-  for (field = 0; field < 4; field++) {
-    while (start < length && data[start]) start++;
-    if (start == length) return 0;
-    start++;
-  }
-  while (start < length && data[start]) {
-    end = start;
-    while (end < length && data[end] && data[end] != ',') end++;
-    if (end - start == sizeof("grp:win_space_toggle") - 1 &&
-        !memcmp(data + start, "grp:win_space_toggle", end - start)) return 1;
-    if (end == length || !data[end]) break;
-    start = end + 1;
-  }
-  return 0;
-}
-
+ * twice. Other keyboard options and startup files are left unchanged. */
 static int
 xkbownswinspace(void)
 {
@@ -2093,7 +2220,7 @@ xkbownswinspace(void)
   if (XGetWindowProperty(dpy, root, xkbrules, 0, 4096, False, XA_STRING,
                          &actual, &format, &nitems, &remaining, &data) == Success &&
       actual == XA_STRING && format == 8 && data)
-    found = xkbwinspaceoption(data, nitems);
+    found = lock_xkb_option(data, nitems, "grp:win_space_toggle");
   if (data) XFree(data);
   return found;
 }
@@ -2173,6 +2300,21 @@ void killclient(const Arg *arg) {
   closeclient(selmon->sel);
 }
 
+/* Keep ICCCM fixed-size clients at their advertised client dimensions; an
+ * explicit fullscreen request always takes precedence until it is exited. */
+static void initialclientgeometry(Client *c) {
+  if (c->isfixed && c->isfullscreen)
+    c->oldstate = 1;
+  if (!c->isfullscreen) {
+    if (c->isfixed) {
+      c->w = c->oldw = c->minw;
+      c->h = c->oldh = c->minh;
+    }
+    c->x = c->mon->mx + (c->mon->mw - WIDTH(c)) / 2;
+    c->y = c->mon->my + (c->mon->mh - HEIGHT(c)) / 2;
+  }
+}
+
 void manage(Window w, XWindowAttributes *wa) {
   Client *c, *t = NULL;
   Window trans = None;
@@ -2196,13 +2338,17 @@ void manage(Window w, XWindowAttributes *wa) {
     applyrules(c);
   }
 
+  /* New rule-assigned windows stay reachable instead of opening on a hidden tag. */
+  if (zen_mode && !(c->tags & DWM_ZEN_MASK)) c->tags = c->mon->tagset[c->mon->seltags];
   if (c->x + WIDTH(c) > c->mon->wx + c->mon->ww)
     c->x = c->mon->wx + c->mon->ww - WIDTH(c);
   if (c->y + HEIGHT(c) > c->mon->wy + c->mon->wh)
     c->y = c->mon->wy + c->mon->wh - HEIGHT(c);
   c->x = MAX(c->x, c->mon->wx);
   c->y = MAX(c->y, c->mon->wy);
-  c->bw = borderpx;
+  /* The shaped CUI launcher is its own panel; do not draw a dwm border
+   * around its silhouette. Other clients retain the configured border. */
+  c->bw = !strcmp(c->name, "Dwm Launcher") ? 0 : borderpx;
 
   wc.border_width = c->bw;
   XConfigureWindow(dpy, w, CWBorderWidth, &wc);
@@ -2211,8 +2357,7 @@ void manage(Window w, XWindowAttributes *wa) {
   updatewindowtype(c);
   updatesizehints(c);
   updatewmhints(c);
-  c->x = c->mon->mx + (c->mon->mw - WIDTH(c)) / 2;
-  c->y = c->mon->my + (c->mon->mh - HEIGHT(c)) / 2;
+  initialclientgeometry(c);
   XSelectInput(dpy, w,
                EnterWindowMask | FocusChangeMask | PropertyChangeMask |
                    StructureNotifyMask);
@@ -2361,12 +2506,13 @@ void propertynotify(XEvent *e) {
   Window trans;
   XPropertyEvent *ev = &e->xproperty;
 
+  if (ev->window == root && ev->atom == appearanceatom) { applyappearance(); return; }
   if (ev->window == root && ev->atom == xkbrules) {
     grabkeys();
     return;
   }
-  if (ev->state == PropertyDelete)
-    return; /* ignore */
+  if (ev->state == PropertyDelete && ev->atom != XA_WM_NORMAL_HINTS)
+    return; /* normal-hint removal must also invalidate the cached constraints */
   else if ((c = wintoclient(ev->window))) {
     switch (ev->atom) {
     default:
@@ -2376,9 +2522,25 @@ void propertynotify(XEvent *e) {
           (c->isfloating = (wintoclient(trans)) != NULL))
         arrange(c->mon);
       break;
-    case XA_WM_NORMAL_HINTS:
-      c->hintsvalid = 0;
+    case XA_WM_NORMAL_HINTS: {
+      int wasfloating = c->isfloating;
+      updatesizehints(c);
+      if (c->isfixed && c->isfullscreen) {
+        /* Keep explicit fullscreen, but restore the fixed client as floating. */
+        c->oldstate = 1;
+      } else if (c->isfixed) {
+        int x = c->x, y = c->y;
+        c->isfloating = 1;
+        if (!wasfloating) {
+          x = c->mon->wx + (c->mon->ww - c->minw - 2 * c->bw) / 2;
+          y = c->mon->wy + (c->mon->wh - c->minh - 2 * c->bw) / 2;
+        }
+        resize(c, x, y, c->minw, c->minh, 0);
+        if (!wasfloating)
+          arrange(c->mon);
+      }
       break;
+    }
     case XA_WM_HINTS:
       updatewmhints(c);
       publishbar();
@@ -2386,9 +2548,10 @@ void propertynotify(XEvent *e) {
     }
     if (ev->atom == XA_WM_NAME || ev->atom == netatom[NetWMName]) {
       updatetitle(c);
-      if (c == c->mon->sel)
-        publishbar();
+      publishbar();
     }
+    if (ev->atom == XA_WM_CLASS)
+      publishdock(); /* refresh class names in the window list */
     if (ev->atom == netatom[NetWMWindowType])
       updatewindowtype(c);
   }
@@ -2518,6 +2681,11 @@ void restack(Monitor *m) {
   if (m->lt[m->sellt]->arrange)
     for (c = m->stack; c; c = c->snext)
       if (!c->isfloating && ISVISIBLE(c)) XLowerWindow(dpy, c->win);
+  /* Tiled clients are lowered above; keep every Zen background below them. */
+  if (zen_mode) {
+    Monitor *bg;
+    for (bg = mons; bg; bg = bg->next) if (bg->zen_background) XLowerWindow(dpy, bg->zen_background);
+  }
   XSync(dpy, False);
   while (XCheckMaskEvent(dpy, EnterWindowMask, &ev))
     ;
@@ -2792,8 +2960,8 @@ void setfullscreen(Client *c, int fullscreen) {
     c->bw = c->oldbw;
     c->x = c->oldx;
     c->y = c->oldy;
-    c->w = c->oldw;
-    c->h = c->oldh;
+    c->w = c->isfixed ? c->minw : c->oldw;
+    c->h = c->isfixed ? c->minh : c->oldh;
     resizeclient(c, c->x, c->y, c->w, c->h);
     arrange(c->mon);
   }
@@ -2873,6 +3041,9 @@ void setup(void) {
   xkbrules = XInternAtom(dpy, "_XKB_RULES_NAMES", False);
   barstateatom = XInternAtom(dpy, "_DWM_BAR_STATE", False);
   barcommandatom = XInternAtom(dpy, "_DWM_BAR_COMMAND", False);
+  paletteatom = XInternAtom(dpy, DWM_PALETTE_PROPERTY, False);
+  dockatom = XInternAtom(dpy, DWM_DOCK_PROPERTY, False);
+  appearanceatom = XInternAtom(dpy, DWM_APPEARANCE_ATOM, False);
   utf8string = XInternAtom(dpy, "UTF8_STRING", False);
   wmatom[WMProtocols] = XInternAtom(dpy, "WM_PROTOCOLS", False);
   wmatom[WMDelete] = XInternAtom(dpy, "WM_DELETE_WINDOW", False);
@@ -2898,18 +3069,27 @@ void setup(void) {
   scheme[LENGTH(colors)] = drw_scm_create(drw, colors[0], 3);
   for (i = 0; i < LENGTH(colors); i++)
     scheme[i] = drw_scm_create(drw, colors[i], 3);
+  applyappearance();
   /* supporting window for NetWMCheck */
   wmcheckwin = XCreateSimpleWindow(dpy, root, 0, 0, 1, 1, 0, 0, 0);
   XChangeProperty(dpy, wmcheckwin, netatom[NetWMCheck], XA_WINDOW, 32,
                   PropModeReplace, (unsigned char *)&wmcheckwin, 1);
   XChangeProperty(dpy, wmcheckwin, netatom[NetWMName], utf8string, 8,
                   PropModeReplace, (unsigned char *)"dwm", 3);
+  publishkeymap(utf8string);
   XChangeProperty(dpy, root, netatom[NetWMCheck], XA_WINDOW, 32,
                   PropModeReplace, (unsigned char *)&wmcheckwin, 1);
   /* EWMH support per view */
   XChangeProperty(dpy, root, netatom[NetSupported], XA_ATOM, 32,
                   PropModeReplace, (unsigned char *)netatom, NetLast);
   XDeleteProperty(dpy, root, netatom[NetClientList]);
+  {
+    unsigned long palette[] = { DWM_PALETTE_VERSION, 0, LENGTH(tags) };
+#ifdef DWM_CUI
+    palette[1] |= DWM_PALETTE_CUI;
+#endif
+    XChangeProperty(dpy, root, paletteatom, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)palette, 3);
+  }
   /* select events */
   wa.cursor = cursor[CurNormal]->cursor;
   wa.event_mask = SubstructureRedirectMask | SubstructureNotifyMask |
@@ -2970,8 +3150,11 @@ void spawn(const Arg *arg) {
 }
 
 void tag(const Arg *arg) {
-  if (selmon->sel && arg->ui & TAGMASK) {
-    selmon->sel->tags = arg->ui & TAGMASK;
+  unsigned int mask = arg->ui & TAGMASK;
+  if (zen_mode && mask == TAGMASK) mask = DWM_ZEN_MASK;
+  if (zen_mode && !zen_tags_allowed(mask)) return;
+  if (selmon->sel && mask) {
+    selmon->sel->tags = mask;
     focus(NULL);
     arrange(selmon);
   }
@@ -3048,10 +3231,10 @@ void togglefloating(const Arg *arg) {
 void toggletag(const Arg *arg) {
   unsigned int newtags;
 
-  if (!selmon->sel)
+  if (!selmon->sel || (zen_mode && !zen_tags_allowed(arg->ui & TAGMASK)))
     return;
   newtags = selmon->sel->tags ^ (arg->ui & TAGMASK);
-  if (newtags) {
+  if (newtags && (!zen_mode || (newtags & DWM_ZEN_MASK))) {
     selmon->sel->tags = newtags;
     focus(NULL);
     arrange(selmon);
@@ -3059,7 +3242,9 @@ void toggletag(const Arg *arg) {
 }
 
 void toggleview(const Arg *arg) {
-  unsigned int newtagset =
+  unsigned int newtagset;
+  if (zen_mode && !zen_tags_allowed(arg->ui & TAGMASK)) return;
+  newtagset =
       selmon->tagset[selmon->seltags] ^ (arg->ui & TAGMASK);
 
   if (newtagset) {
@@ -3304,11 +3489,14 @@ void updatewmhints(Client *c) {
 }
 
 void view(const Arg *arg) {
-  if ((arg->ui & TAGMASK) == selmon->tagset[selmon->seltags])
+  unsigned int mask = arg->ui & TAGMASK;
+  if (zen_mode && mask == TAGMASK) mask = DWM_ZEN_MASK;
+  if (zen_mode && arg->ui && !zen_tags_allowed(mask)) return;
+  if (mask == selmon->tagset[selmon->seltags])
     return;
   selmon->seltags ^= 1; /* toggle sel tagset */
-  if (arg->ui & TAGMASK)
-    selmon->tagset[selmon->seltags] = arg->ui & TAGMASK;
+  if (mask)
+    selmon->tagset[selmon->seltags] = mask;
   focus(NULL);
   arrange(selmon);
 }
@@ -3411,12 +3599,16 @@ static void startstandalonebar(void) {
 }
 
 int main(int argc, char *argv[]) {
+  if (argc == 2 && !strcmp("--lock", argv[1])) {
+    lock_screen_exec(NULL, lockcmd);
+    return EXIT_FAILURE; /* exec only returns on failure */
+  }
   if (argc == 2 && !strcmp("--apply-display-settings", argv[1]))
     return restoredisplaymodes();
   if (argc == 2 && !strcmp("-v", argv[1]))
     die("dwm-" VERSION);
   else if (argc != 1)
-    die("usage: dwm [-v | --apply-display-settings]");
+    die("usage: dwm [-v | --apply-display-settings | --lock]");
   if (!setlocale(LC_CTYPE, "") || !XSupportsLocale())
     fputs("warning: no locale support\n", stderr);
   if (!(dpy = XOpenDisplay(NULL)))
