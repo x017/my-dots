@@ -7,12 +7,17 @@ typedef struct {
     float volume, brightness;
     char brightness_device[128];
     cui_node_view display_board_view;
+    cui_rect display_rects[DESKTOP_OUTPUTS], display_original[DESKTOP_OUTPUTS];
+    unsigned long long display_signature;
+    int display_dirty, display_dragging, display_source, display_dest, display_side;
+    char display_notice[128];
     int page, initialized_volume, volume_pending, display_layout, display_scale;
     int initialized_brightness, brightness_pending;
     bool wifi_scanning, bluetooth_scanning;
     Appearance appearance_draft;
-    cui_color appearance_accent;
-    bool appearance_loaded, zen_active;
+    cui_color appearance_accent, bar_accent;
+    int appearance_tab;
+    bool appearance_loaded, zen_active, bar_context, wallpaper_requested;
     char appearance_message[160];
 } UIState;
 
@@ -21,12 +26,12 @@ typedef struct {
 
 /* A fixed sidebar on roomy windows, compact icon navigation on small screens. */
 static void dashboard_nav(cui_ctx *ui, UIState *state, bool compact) {
-    static const char *names[] = {"Overview", "Wi-Fi", "Bluetooth", "Sound", "Display", "Appearance"};
-    static const char *icons[] = {CUI_ICON_LAYOUT_DASHBOARD, CUI_ICON_WIFI, CUI_ICON_LINK, CUI_ICON_VOLUME_2, CUI_ICON_MONITOR, CUI_ICON_PALETTE};
-    static const int page[] = {4, 0, 1, 2, 3, 5};
+    static const char *names[] = {"Overview", "Wi-Fi", "Bluetooth", "Sound", "Display", "Appearance", "Wallpaper"};
+    static const char *icons[] = {CUI_ICON_LAYOUT_DASHBOARD, CUI_ICON_WIFI, CUI_ICON_LINK, CUI_ICON_VOLUME_2, CUI_ICON_MONITOR, CUI_ICON_PALETTE, CUI_ICON_IMAGE};
+    static const int page[] = {4, 0, 1, 2, 3, 5, 6};
     int i;
     cui_box(ui, .dir = compact ? CUI_ROW : CUI_COLUMN, .width = CUI_FILL, .gap = compact ? 3 : 6) {
-        for (i = 0; i < 6; i++) {
+        for (i = 0; i < 7; i++) {
             cui_id_scope(ui, names[i]) {
                 if (cui_button(ui, compact ? "" : names[i], .icon = icons[i], .size = CUI_SIZE_SM,
                                .tooltip = names[i], .width = compact ? CUI_GROW(1) : CUI_FILL, .selected = state->page == page[i])) state->page = page[i];
@@ -343,9 +348,29 @@ static void audio_page(cui_ctx *ui, UIState *state, const Snapshot *s, bool busy
 #include "desktop_pages.h"
 #include "appearance_page.h"
 
+static void wallpaper_page(cui_ctx *ui, UIState *state) {
+    cui_column(ui, .width = CUI_FILL, .gap = 4) {
+        cui_text(ui, "Wallpaper", .font = CUI_FONT_MEDIUM, .size = 22);
+        cui_secondary(ui, "Choose a backdrop for your desktop.");
+    }
+    cui_card(ui, .width = CUI_FILL, .pad = 16, .gap = 10) {
+        cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 12) {
+            cui_icon(ui, CUI_ICON_IMAGE, 24, CUI_COLOR_INFO);
+            cui_column(ui, .width = CUI_GROW(1), .gap = 4) {
+                cui_text(ui, "Your wallpapers", .font = CUI_FONT_MEDIUM, .size = 15);
+                cui_secondary(ui, "Browse, preview and choose an image.");
+            }
+        }
+        if (cui_button(ui, "Browse wallpapers", .icon_right = CUI_ICON_ARROW_RIGHT, .variant = CUI_BUTTON_PRIMARY))
+            state->wallpaper_requested = true;
+        cui_secondary(ui, "The switcher uses ~/Downloads/wallpaper or DWM_WALLPAPERS_DIR. Applying needs feh.");
+        if (state->zen_active) cui_secondary(ui, "Zen's clock covers the wallpaper until you exit Zen mode.");
+    }
+}
+
 /* Shared shell keeps the bar popup and the optional CUI dashboard identical. */
 static bool dashboard_shell(cui_ctx *ui, UIState *state, const Snapshot *s, const DesktopState *d, bool busy) {
-    static const char *scroll_ids[] = {"controls-wifi", "controls-bluetooth", "controls-sound", "controls-display", "controls-home", "controls-appearance"};
+    static const char *scroll_ids[] = {"controls-wifi", "controls-bluetooth", "controls-sound", "controls-display", "controls-home", "controls-appearance", "controls-wallpaper"};
     bool close = false, compact = cui_viewport_size(ui).x < 620;
     cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .pad = 14, .gap = 10) {
         cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 10) {
@@ -374,9 +399,11 @@ static bool dashboard_shell(cui_ctx *ui, UIState *state, const Snapshot *s, cons
                 else if (state->page == 2) audio_page(ui, state, s, busy);
                 else if (state->page == 3) { brightness_control(ui, state, s, busy); display_page(ui, state, d, busy); }
                 else if (state->page == 5) appearance_page(ui, state);
+                else if (state->page == 6) wallpaper_page(ui, state);
                 else dashboard_home(ui, state, s, d, busy);
             }
         }
+        if (state->page == 5) appearance_actions(ui, state);
     }
     return close;
 }

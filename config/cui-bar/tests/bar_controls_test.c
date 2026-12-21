@@ -43,6 +43,18 @@ int main(void) {
             b.island.player_available = 1;
         }
     }
+    /* Alternate runtime layouts retain music and system-control hit targets. */
+    for (i = 1; i <= 2; i++) {
+        Layout l; b.bar_layout = i; b.width = 1280; l = layout(&b);
+        cui_set_viewport(ui, b.width, HEIGHT, 1); frame(ui, &b); frame(ui, &b);
+        assert(click(ui, &b, l.dashboard + 16) == BAR_DASHBOARD);
+        assert(click(ui, &b, l.audio + 31) == BAR_AUDIO);
+        assert(click(ui, &b, l.clock + CLOCK_CELL_WIDTH/2) == BAR_CLOCK);
+        assert(l.island_width >= 100);
+        assert(click(ui, &b, l.island + l.island_width - 33) == BAR_TOGGLE);
+        if (i == 2) assert(!l.stats);
+    }
+    b.bar_layout = 0;
     /* Track and SSID text cannot change button identities or break UTF-8. */
     {
         Layout l = layout(&b); const char *s = "سلام song"; int pos;

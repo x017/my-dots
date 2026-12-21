@@ -3,7 +3,7 @@
 #ifndef DWM_DASHBOARD_THEME_H
 #define DWM_DASHBOARD_THEME_H
 #include "../appearance.h"
-static void style(cui_ctx *ui) {
+static void style_for(cui_ctx *ui, int bar) {
     cui_theme *t;
     if (cui_get_theme_mode(ui) != CUI_THEME_DARK) cui_set_theme(ui, CUI_THEME_DARK);
     t = cui_theme_get(ui);
@@ -39,7 +39,9 @@ static void style(cui_ctx *ui) {
     t->radius_surface = 14;
     {
         Appearance a; const AppearancePreset *p; cui_color accent, subtle;
-        appearance_load(&a); p = &appearance_presets[a.preset];
+        appearance_load(&a);
+        if (bar && a.bar_preset >= 0) { a.preset = a.bar_preset; a.accent = a.bar_accent; }
+        p = &appearance_presets[a.preset];
         accent = CUI_RGB(a.accent); subtle = accent; subtle.a = 44;
         t->colors[CUI_TOKEN_BACKGROUND] = CUI_RGB(p->background);
         t->colors[CUI_TOKEN_SURFACE] = CUI_RGB(p->surface);
@@ -63,4 +65,6 @@ static void style(cui_ctx *ui) {
         t->colors[CUI_TOKEN_CONTROL_GLYPH] = t->colors[CUI_TOKEN_ACCENT_FOREGROUND];
     }
 }
+static void style(cui_ctx *ui) { style_for(ui, 0); }
+static void style_bar(cui_ctx *ui) { style_for(ui, 1); }
 #endif

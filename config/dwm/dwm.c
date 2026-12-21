@@ -190,6 +190,7 @@ static void togglekeyboardgroup(const Arg *arg);
 static void lockscreen(const Arg *arg);
 static void displaymodeswitcher(const Arg *arg);
 static void dashboardnative(const Arg *arg);
+static void dashboardcontrol(const Arg *arg);
 #ifdef DWM_CUI
 static void dashboardcui(const Arg *arg);
 static void applauncher(const Arg *arg);
@@ -501,6 +502,25 @@ applauncher(const Arg *arg)
   }
 }
 #endif
+
+/* Open the running CUI bar's control panel on the focused monitor. */
+static void dashboardcontrol(const Arg *arg) {
+  XEvent event;
+  if (selmon && selmon->externalbar) {
+    memset(&event, 0, sizeof event);
+    event.xclient.type = ClientMessage; event.xclient.window = selmon->externalbar;
+    event.xclient.message_type = XInternAtom(dpy, "_DWM_OPEN_CONTROL_CENTER", False);
+    event.xclient.format = 32;
+    XSendEvent(dpy, selmon->externalbar, False, NoEventMask, &event);
+    XFlush(dpy); return;
+  }
+#ifdef DWM_CUI
+  dashboardcui(arg);
+#else
+  { static const char *const command[] = {"dwm-dashboard", NULL}; Arg fallback = {.v = command};
+    (void)arg; spawn(&fallback); }
+#endif
+}
 
 /* A small native list picker used by the display mode switcher. */
 static int

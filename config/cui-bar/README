@@ -62,10 +62,13 @@ renderer draws only after changes or refreshes; no continuously running GPU
 render loop is required. CUI animations and tooltip timers request frames as needed. Narrow screens hide the left stats
 when space is needed. Multi-monitor support requires dwm built with Xinerama.
 
-Appearance: open the dashboard button in the bar and select the palette icon
-in Control center. Pick Editor, Graphite, Midnight or Ember, use the CUI color
-picker for a custom accent, and review the preview before pressing Apply colors.
-Revert reloads the saved selection. Colors are saved to
+Open Control center with Ctrl+Alt+Shift+D or the dashboard button. Under
+Appearance, the Desktop and Bar tabs let you independently choose Editor,
+Graphite, Midnight or Ember and a custom CUI accent. The bar can also match the
+desktop, and offers Centered, Left and Compact layouts. Changes are previewed
+and take effect without restarting when you press Apply changes; Revert reloads
+the saved selection. Compact hides telemetry but keeps the music and controls.
+Colors are saved to
 `${XDG_CONFIG_HOME:-$HOME/.config}/dwm/appearance.conf`; applied changes update
 the CUI bar, its panels, the standalone CUI dashboard and dwm's window borders.
 The launcher picks up the saved colors the next time it opens. Zen keeps its
@@ -73,20 +76,20 @@ monochrome palette and uses the chosen colors again when it exits. Application
 themes and the wallpaper are not changed. Rebuild and restart both dwm and the
 bar after upgrading to enable live updates.
 
-Zen mode: click the target button beside the workspace numbers (or press
-Alt+Shift+Z). It applies #e0e0e0 on #0e0e0e to the bar and its popups, hides
+Zen mode: press Alt+Shift+Z to toggle it. It applies #e0e0e0 on #0e0e0e
+to the bar and its popups, hides
 the telemetry and notification interruptions, retains the music controller, and
 keeps only workspaces 1–3 available on each monitor. A centered CUI dot-display
 clock and a subtle date on a plain #0e0e0e background temporarily cover the
 wallpaper on each monitor. The clock scales to fit smaller screens, and the
 music controls remain available in a clean, unboxed strip. Exit Zen to reveal
-your original wallpaper and return to the previous workspace views; no wallpaper files or settings are changed. Your existing
+your original wallpaper and return to the previous workspace views; no
+wallpaper files or settings are changed. Your existing
 windows and tags are not moved or deleted. Applications newly opened with rules
 for workspaces 4–9 appear on the current focus workspace instead. Notifications
 continue running and the theme inside other apps is unchanged. The background
 requires X11 Shape input support; if unavailable, the wallpaper remains visible
-and an error is logged. Rebuild and restart both dwm and the bar; the button
-appears once the updated dwm is running.
+and an error is logged. Rebuild and restart both dwm and the bar after upgrading.
 
 The island uses `playerctl` and an MPRIS-compatible player for track metadata
 and previous/play-pause/next controls. When several players are open, it uses
@@ -165,9 +168,12 @@ through your distribution's udev or logind configuration). No device or missing
 brightnessctl is shown as unavailable; permission errors are shown after an
 attempt. Adjustments are deferred while the worker is busy and never set zero.
 External monitors without a kernel backlight device are not supported. The
-Display page includes a read-only CUI board of the active xrandr monitor
-layout: double-click a monitor to select it, drag empty space to pan, or scroll
-to zoom. Use the arrangement controls below the board to actually make changes. The Wi-Fi and Bluetooth pages use the
+Display page has a CUI board of the active xrandr monitor layout. Drag one
+monitor near another, then choose Apply placement or Discard placement. The
+monitor snaps left, right, above or below the other, aligned at the edge; it
+does not preserve arbitrary offsets. Drag empty space to pan or scroll to zoom.
+Arrangement is temporary for the session. The Wallpaper page opens dwm's
+wallpaper switcher; applying an image requires feh. The Wi-Fi and Bluetooth pages use the
 same tiles for radio power, with compact network and device rows that show
 connection status and a Connect/Disconnect button. Choose Details (the chevron
 on narrow windows) for Wi-Fi passwords or Bluetooth pairing; hover that control

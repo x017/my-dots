@@ -21,7 +21,14 @@ int main(void) {
     for(i=0;i<3;i++) {
         int w=widths[i], compact=w<620; cui_set_viewport(ui,w,650,1); st.page=4; frame(ui,&st); frame(ui,&st);
         nav(ui,&st,"Wi-Fi",compact,0,w); nav(ui,&st,"Display",compact,3,w);
-        nav(ui,&st,"Appearance",compact,5,w); nav(ui,&st,"Overview",compact,4,w); nav(ui,&st,"Bluetooth",compact,1,w);
+        nav(ui,&st,"Appearance",compact,5,w); nav(ui,&st,"Wallpaper",compact,6,w);
+        { cui_rect r = cui_get_rect(ui, cui_make_id(ui, "Browse wallpapers"));
+          assert(r.w > 0 && r.y + r.h <= 650);
+          cui_input_mouse_move(ui,r.x+r.w/2,r.y+r.h/2); frame(ui,&st);
+          cui_input_mouse_button(ui,CUI_MOUSE_LEFT,true); frame(ui,&st);
+          cui_input_mouse_button(ui,CUI_MOUSE_LEFT,false); frame(ui,&st);
+          assert(st.wallpaper_requested); st.wallpaper_requested = false; }
+        nav(ui,&st,"Overview",compact,4,w); nav(ui,&st,"Bluetooth",compact,1,w);
     }
     cui_destroy(ui); cui_sw_destroy(r); puts("responsive dashboard navigation passed"); return 0;
 }

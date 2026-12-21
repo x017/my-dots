@@ -45,6 +45,10 @@ int main(void) {
         }
         assert(hover_kind(&b, l.dashboard) == TIP_DASHBOARD);
     }
+    b.width = 1920; b.bar_layout = 0; { Layout centered = layout(&b);
+      b.bar_layout = 1; l = layout(&b); assert(l.island < centered.island && l.stats);
+      b.bar_layout = 2; l = layout(&b); assert(!l.stats && !l.weather && l.island_width <= 240);
+      assert(l.island + l.island_width <= l.tray - 6); }
     b.network_available = 1; b.ethernet = 1;
     assert(!strcmp(network_label(&b), "Ethernet"));
     strcpy(b.snapshot.wifi_device, "wlan0");

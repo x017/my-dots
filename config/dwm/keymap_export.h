@@ -33,6 +33,7 @@ static const char *keymap_action(void (*fn)(const Arg *), const Arg *arg, int *c
     if (fn == setlayout) return "Change layout";
     *category = 2;
     if (fn == dashboardnative) return "Open native control center";
+    if (fn == dashboardcontrol) return "Open CUI control center";
 #ifdef DWM_CUI
     if (fn == dashboardcui) return "Open CUI control center";
     if (fn == applauncher) return "Open application launcher";

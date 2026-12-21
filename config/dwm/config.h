@@ -147,9 +147,7 @@ static const Key keys[] = {
     {MODKEY | ShiftMask, XK_equal, setgaps, {.i = GAP_TOGGLE}},
     {MODKEY | ShiftMask, XK_r, displaymodeswitcher, {0}},
     {MODKEY | ShiftMask, XK_d, dashboardnative, {0}},
-#ifdef DWM_CUI
-    {MODKEY | ControlMask | ShiftMask, XK_d, dashboardcui, {0}},
-#endif
+    {MODKEY | ControlMask | ShiftMask, XK_d, dashboardcontrol, {0}},
     {MODKEY | ShiftMask, XK_w, wallpaperswitcher, {0}},
     {0, XK_Print, screenshotmonitor, {0}},
     {ShiftMask, XK_Print, screenshotarea, {0}},

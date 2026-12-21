@@ -116,6 +116,7 @@ static void open_settings(const char *program) {
 #include "ui_fonts.h"
 
 #include "pages.h"
+#include "launcher_actions.h"
 
 #ifdef DWM_EMBEDDED_CUI
 int dashboard_cui_main(void) {
@@ -153,7 +154,7 @@ int main(void) {
         pthread_mutex_unlock(&backend.mutex);
         cui_request_wakeup(ui, 0.25f);
         if (cui_key_pressed(ui, CUI_KEY_ESCAPE)) cui_app_quit(app);
-        if (dashboard_shell(ui, &state, &snapshot, &desktop, busy)) cui_app_quit(app);
+        if (dashboard_shell(ui, &state, &snapshot, &desktop, busy) || state.wallpaper_requested) cui_app_quit(app);
     }
     pthread_mutex_lock(&backend.mutex);
     backend.stopping = 1; pthread_cond_signal(&backend.wake);
@@ -163,5 +164,7 @@ int main(void) {
     wipe(&backend.request, sizeof backend.request);
     if (appearance_display) XCloseDisplay(appearance_display);
     cui_app_destroy(app);
+    if (state.wallpaper_requested && !launcher_send_action(PALETTE_WALLPAPER))
+        fprintf(stderr, "dwm-dashboard: wallpaper switcher is unavailable\n");
     return 0;
 }
