@@ -73,7 +73,7 @@ typedef struct { DockItem items[DWM_DOCK_MAX_WINDOWS]; int available, count, tru
 typedef struct { Window win; int mapped; } TrayIcon;
 typedef struct { Window win, zen_bg; int id, x, y, width, height, mapped, fullscreen;
     int bg_x, bg_y, bg_width, bg_height, bg_shape_failed, bg_color_allocated;
-    unsigned long bg_pixel; char bg_clock[32];
+    unsigned long bg_pixel; char bg_clock[32], bg_date[16];
     unsigned long active, occupied, urgent; cui_ctx *ui; } Panel;
 typedef struct {
     Display *dpy;
@@ -93,7 +93,7 @@ typedef struct {
     unsigned long long cpu_total, cpu_idle, core_total[MAX_CPU_THREADS], core_idle[MAX_CPU_THREADS];
     int core_load[MAX_CPU_THREADS], core_id[MAX_CPU_THREADS], core_count, core_seen;
     unsigned long memory_total_kb, memory_used_kb;
-    char clock[32], language[12], battery_status[24];
+    char clock[32], date[16], language[12], battery_status[24];
     TrayIcon icons[MAX_ICONS];
     int count, tray_width;
     cui_sw_renderer *renderer;
@@ -636,6 +636,7 @@ static void read_stats(Bar *b) {
     unsigned long mem_total = 0, mem_available = 0;
     glob_t paths = {0}; time_t now = time(NULL); struct tm tm;
     localtime_r(&now, &tm); strftime(b->clock, sizeof b->clock, "%H:%M", &tm);
+    strftime(b->date, sizeof b->date, "%Y-%m-%d", &tm);
     f = fopen("/proc/stat", "r");
     if (f) { read_cpu_stream(b, f); fclose(f); }
     f = fopen("/proc/meminfo", "r");
@@ -1173,7 +1174,7 @@ static Layout layout(const Bar *b) {
         l.weather = l.stats && b->weather.configured && right_limit - left >= 545;
         if (l.stats) left = l.tags + b->tag_count * 28 + 22 + 296 + (l.weather ? 75 : 0);
         l.island_width = right_limit - left;
-        if (l.island_width > 320) l.island_width = 320;
+        if (l.island_width > (b->zen_mode ? 360 : 320)) l.island_width = b->zen_mode ? 360 : 320;
         if (l.island_width < 28) l.island_width = 0;
         l.island = (b->width - l.island_width) / 2;
         if (l.island < left) l.island = left;
@@ -1286,10 +1287,11 @@ static int bar_frame(cui_ctx *ui, Bar *b) {
             else if (!b->zen_mode && b->island_notice_until > now && b->island_live) strcpy(text, "New notification");
             else if (!b->zen_mode && b->island_notice_until > now && b->island.notice_count)
                 snprintf(text, sizeof text, "%s: %s", b->island.notices[0].app[0] ? b->island.notices[0].app : "Notification", b->island.notices[0].title);
-            else if (b->island.player_available) snprintf(text, sizeof text, "%s%s%s", b->island.artist, b->island.artist[0] ? " / " : "", b->island.title);
+            else if (b->island.player_available) snprintf(text, sizeof text, "%s%s%s", b->island.artist,
+                                                          b->island.artist[0] && b->island.title[0] ? "  ·  " : "", b->island.title);
             else strcpy(text, b->zen_mode || b->island.notifications_available ? "No music playing" : "No player / Dunst");
             cui_row(ui, .width = CUI_PX(l.island_width), .height = CUI_PX(24), .align = CUI_ALIGN_CENTER,
-                    .bg = CUI_COLOR_SURFACE_RAISED, .radius = 8, .clip = true) {
+                    .bg = b->zen_mode ? CUI_COLOR_BACKGROUND : CUI_COLOR_SURFACE_RAISED, .radius = 8, .clip = true) {
                 cui_box(ui, .dir = CUI_STACK, .width = CUI_PX(body), .height = CUI_PX(22),
                         .align = CUI_ALIGN_CENTER, .justify = CUI_JUSTIFY_CENTER, .clip = true) {
                     if (cui_button(ui, "###island-open", .variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM,
@@ -1698,7 +1700,7 @@ int main(void) {
         struct timeval timeout; time_t now = time(NULL);
         if (now >= next_stats) {
             read_stats(&b); next_stats = now + 1; dirty = 1;
-            for (i = 0; i < b.panel_count; i++) if (b.panels[i].zen_bg && strcmp(b.panels[i].bg_clock, b.clock))
+            for (i = 0; i < b.panel_count; i++) if (b.panels[i].zen_bg && (strcmp(b.panels[i].bg_clock, b.clock) || strcmp(b.panels[i].bg_date, b.date)))
                 zen_background_draw(&b, &b.panels[i]);
         }
         if (dirty) {

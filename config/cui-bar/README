@@ -66,9 +66,10 @@ Zen mode: click the target button beside the workspace numbers (or press
 Alt+Shift+Z). It applies #e0e0e0 on #0e0e0e to the bar and its popups, hides
 the telemetry and notification interruptions, retains the music controller, and
 keeps only workspaces 1–3 available on each monitor. A centered CUI dot-display
-clock on a plain #0e0e0e background temporarily covers the wallpaper on each
-monitor. Exit Zen to reveal your original wallpaper and return to the previous
-workspace views; no wallpaper files or settings are changed. Your existing
+clock and a subtle date on a plain #0e0e0e background temporarily cover the
+wallpaper on each monitor. The clock scales to fit smaller screens, and the
+music controls remain available in a clean, unboxed strip. Exit Zen to reveal
+your original wallpaper and return to the previous workspace views; no wallpaper files or settings are changed. Your existing
 windows and tags are not moved or deleted. Applications newly opened with rules
 for workspaces 4–9 appear on the current focus workspace instead. Notifications
 continue running and the theme inside other apps is unchanged. The background

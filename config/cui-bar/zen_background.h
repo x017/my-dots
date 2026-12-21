@@ -23,28 +23,43 @@ static int zen_background_shape(Display *dpy, Window win) {
 #ifndef ZEN_BACKGROUND_SHAPE
 #define ZEN_BACKGROUND_SHAPE(dpy, win) zen_background_shape((dpy), (win))
 #endif
-static float zen_clock_pitch(int width, int height) {
-    float pitch = (width - 40) / 29.0f;
-    float vertical = (height - 40) / 7.0f;
-    if (pitch > vertical) pitch = vertical;
-    if (pitch > 12) pitch = 12;
-    if (pitch < 1.5f) pitch = 1.5f;
-    return pitch;
+/* Keep the composition proportional on laptops and larger monitors, but avoid
+ * allocating a monitor-sized image just to paint the centered clock. */
+typedef struct { float pitch, date_pitch, gap; int width, height, show_date; } ZenClockLayout;
+static ZenClockLayout zen_clock_layout(int width, int height) {
+    ZenClockLayout l = {0};
+    float horizontal = (width - 40) * 0.64f / 29.0f;
+    float vertical = (height - 40) * 0.35f / 10.0f;
+    l.pitch = horizontal < vertical ? horizontal : vertical;
+    if (l.pitch > 18) l.pitch = 18;
+    if (l.pitch < 1.5f) l.pitch = 1.5f;
+    l.show_date = l.pitch >= 4.0f;
+    if (l.show_date) {
+        l.date_pitch = l.pitch * 0.24f;
+        if (l.date_pitch < 1.5f) l.date_pitch = 1.5f;
+        l.gap = l.pitch * 1.1f;
+    }
+    l.width = (int)ceilf(29 * l.pitch) + 4;
+    l.height = (int)ceilf(7 * l.pitch + l.gap + 7 * l.date_pitch) + 8;
+    return l;
 }
-static void zen_clock_frame(cui_ctx *ui, const char *clock, float pitch, int width, int height) {
-    cui_set_viewport(ui, width, height, 1);
+static void zen_clock_frame(cui_ctx *ui, const char *clock, const char *date, ZenClockLayout l) {
+    cui_set_viewport(ui, l.width, l.height, 1);
     cui_begin_frame(ui, 1.0f / 60);
-    cui_row(ui, .width = CUI_FILL, .height = CUI_FILL, .align = CUI_ALIGN_CENTER, .justify = CUI_JUSTIFY_CENTER,
-            .bg = CUI_RGB(0x0e0e0e)) {
-        cui_dot_display(ui, clock, .pitch = pitch, .color = CUI_RGB(0xe0e0e0), .no_dim = true);
+    /* No frame or card: the dot-matrix is the focal point on the plain desktop. */
+    cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .align = CUI_ALIGN_CENTER,
+               .justify = CUI_JUSTIFY_CENTER, .gap = l.gap, .bg = CUI_RGB(0x0e0e0e)) {
+        cui_dot_display(ui, clock, .pitch = l.pitch, .color = CUI_RGB(0xe0e0e0));
+        if (l.show_date && date && date[0])
+            cui_dot_display(ui, date, .pitch = l.date_pitch, .color = CUI_RGB(0xb0b0b0), .no_dim = true);
     }
     cui_end_frame(ui);
 }
 static int zen_background_draw(Bar *b, Panel *p) {
-    XImage *image; float pitch; int width, height, x, y;
+    XImage *image; ZenClockLayout l; int width, height, x, y;
     if (!p->zen_bg || !b->zen_clock_ui || p->bg_width < 50 || p->bg_height < 50) return 0;
-    pitch = zen_clock_pitch(p->bg_width, p->bg_height);
-    width = (int)ceilf(29 * pitch) + 4; height = (int)ceilf(7 * pitch) + 4;
+    l = zen_clock_layout(p->bg_width, p->bg_height);
+    width = l.width; height = l.height;
     if (width > p->bg_width || height > p->bg_height) return 0;
     image = XCreateImage(b->dpy, DefaultVisual(b->dpy, b->screen), DefaultDepth(b->dpy, b->screen),
                          ZPixmap, 0, NULL, width, height, 32, 0);
@@ -53,12 +68,14 @@ static int zen_background_draw(Bar *b, Panel *p) {
         image->green_mask != 0xff00 || image->blue_mask != 0xff) { XDestroyImage(image); return 0; }
     image->data = calloc((size_t)image->bytes_per_line, (size_t)height);
     if (!image->data) { XDestroyImage(image); return 0; }
-    zen_clock_frame(b->zen_clock_ui, b->clock, pitch, width, height);
+    zen_clock_frame(b->zen_clock_ui, b->clock, b->date, l);
     cui_sw_render(b->renderer, cui_get_draw_data(b->zen_clock_ui), image->data, width, height, image->bytes_per_line, CUI_SW_BGRA);
     x = (p->bg_width - width) / 2; y = (p->bg_height - height) / 2;
     XClearWindow(b->dpy, p->zen_bg);
     XPutImage(b->dpy, p->zen_bg, b->gc, image, 0, 0, x, y, width, height);
-    XDestroyImage(image); copystr(p->bg_clock, sizeof p->bg_clock, b->clock); return 1;
+    XDestroyImage(image);
+    copystr(p->bg_clock, sizeof p->bg_clock, b->clock);
+    copystr(p->bg_date, sizeof p->bg_date, b->date); return 1;
 }
 static void zen_background_destroy(Bar *b, Panel *p) {
     if (p->zen_bg) XDestroyWindow(b->dpy, p->zen_bg);
@@ -66,7 +83,7 @@ static void zen_background_destroy(Bar *b, Panel *p) {
         XFreeColors(b->dpy, DefaultColormap(b->dpy, b->screen), &p->bg_pixel, 1, 0);
         p->bg_color_allocated = 0;
     }
-    p->zen_bg = None; p->bg_clock[0] = 0;
+    p->zen_bg = None; p->bg_clock[0] = p->bg_date[0] = 0;
     p->bg_width = p->bg_height = 0;
 }
 static void zen_background_sync(Bar *b, Panel *p, int x, int y, int width, int height) {

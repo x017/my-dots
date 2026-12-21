@@ -28,11 +28,13 @@ int main(void) {
         assert(click(ui, &b, l.tags + b.tag_count*28 + 11) == BAR_ZEN);
         assert(hover_kind(&b, l.tags + b.tag_count*28 + 11) == TIP_ZEN);
         b.zen_mode = 1; b.tag_count = 3; zen_style(ui,1); l = layout(&b);
-        assert(!l.stats && !l.weather && l.island_width >= 100);
+        assert(!l.stats && !l.weather && l.island_width >= 100 && l.island_width <= 360);
+        assert(l.island >= l.tags + b.tag_count * 28 + 22 && l.island + l.island_width <= l.tray - 6);
         frame(ui,&b); frame(ui,&b);
         assert(click(ui, &b, l.tags + b.tag_count*28 + 11) == BAR_ZEN);
         assert(click(ui, &b, l.tags + 28*2 + 14) == BAR_TAG_BASE + 2);
         b.island.player_available = 1;
+        assert(click(ui, &b, l.island + 12) == BAR_ISLAND);
         assert(click(ui, &b, l.island + l.island_width - 55) == BAR_PREVIOUS);
         assert(click(ui, &b, l.island + l.island_width - 33) == BAR_TOGGLE);
         assert(click(ui, &b, l.island + l.island_width - 11) == BAR_NEXT);
