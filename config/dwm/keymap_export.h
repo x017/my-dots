@@ -43,6 +43,7 @@ static const char *keymap_action(void (*fn)(const Arg *), const Arg *arg, int *c
     if (fn == screenshotmonitor) return "Screenshot monitor";
     if (fn == screenshotarea) return "Screenshot selection";
     if (fn == togglekeyboardgroup) return "Switch keyboard layout";
+    if (fn == togglezen) return "Toggle Zen mode";
     *category = 3;
     if (fn == lockscreen) return "Lock screen";
     if (fn == spawn) {

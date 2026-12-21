@@ -58,6 +58,7 @@
 
 #include "../dwm/keymap_protocol.h"
 #include "../dwm/dock_protocol.h"
+#include "../dwm/zen_protocol.h"
 typedef struct {
     int mouse, category; unsigned int mods, code;
     char name[96], action[160], combo[192];
@@ -79,6 +80,7 @@ typedef struct {
     Atom selection, manager, opcode, orientation, visual, xembed, xembed_info;
     Atom state_atom, command_atom, wm_atom, xkb_rules, dock_atom, dock_title_atom, dock_utf8_atom;
     unsigned long active, occupied, urgent;
+    int zen_mode, zen_supported;
     int mx, my, mw, tag_count, worker_fd, worker_busy, worker_completed, worker_waiting;
     Panel panels[16]; int panel_count, current;
     Snapshot snapshot;
@@ -465,6 +467,7 @@ static int panel_index(Bar *b, Window w) {
 static void close_popup(Bar *b);
 static void close_tooltip(Bar *b);
 static void style(cui_ctx *ui);
+static void zen_style(cui_ctx *ui, int enabled);
 /* Accept the old geometry-only protocol too, so upgrading the bar first is safe. */
 static int workspace_header(const unsigned long *v, unsigned long n, int *count, int *stride) {
     if (n < 3 || (v[0] != 2 && v[0] != 3)) return 0;
@@ -481,6 +484,10 @@ static void read_workspace(Bar *b) {
         int count, stride, i;
         if (!workspace_header(v, n, &count, &stride)) goto done;
         b->tag_count = v[2] > 9 ? 9 : (int)v[2];
+        b->zen_supported = stride == 9 && (v[3 + 8] & DWM_BAR_FLAG_ZEN_SUPPORTED);
+        b->zen_mode = b->zen_supported && (v[3 + 8] & DWM_BAR_FLAG_ZEN);
+        if (b->popup_ui) zen_style(b->popup_ui, b->zen_mode);
+        if (b->tooltip_ui) zen_style(b->tooltip_ui, b->zen_mode);
         for (i = 0; i < count; i++) {
             int at = 3 + i * stride, old_id = b->panels[i].id;
             Panel *p = &b->panels[i];
@@ -492,7 +499,7 @@ static void read_workspace(Bar *b) {
                 p->mapped = 0;
                 p->ui = cui_create(&(cui_ctx_desc){.renderer = cui_sw_iface(b->renderer), .theme = CUI_THEME_DARK});
                 if (p->ui) {
-                    style(p->ui); cui_theme_get(p->ui)->control_sm = 22;
+                    zen_style(p->ui, b->zen_mode); cui_theme_get(p->ui)->control_sm = 22;
                     cui_theme_get(p->ui)->text_sm = 11; cui_theme_get(p->ui)->radius_control = 6;
                     ui_fonts_setup_override(p->ui, getenv("CUI_BAR_FONT"));
                 }
@@ -501,6 +508,7 @@ static void read_workspace(Bar *b) {
                 p->win = XCreateWindow(b->dpy, b->root, 0, 0, 1, HEIGHT, 0, DefaultDepth(b->dpy, b->screen),
                                        InputOutput, DefaultVisual(b->dpy, b->screen), CWOverrideRedirect | CWBackPixel | CWEventMask, &attr);
             }
+            if (p->ui) zen_style(p->ui, b->zen_mode);
             p->id = (int)v[at]; p->fullscreen = stride == 9 && (v[at + 8] & 1);
             p->active = v[at + 1]; p->occupied = v[at + 2]; p->urgent = v[at + 3];
             p->x = (int32_t)v[at + 4]; p->y = (int32_t)v[at + 5] + TOP_GAP;
@@ -689,6 +697,29 @@ static bool request_action(Action action, const char *arg, const char *password,
 static void open_settings(const char *program) { launch(program); }
 #include "popup_content.h"
 static UIState popup_state;
+static void zen_style(cui_ctx *ui, int enabled) {
+    cui_theme *t;
+    if (!ui) return;
+    style(ui);
+    if (!enabled) return;
+    t = cui_theme_get(ui);
+    t->colors[CUI_TOKEN_BACKGROUND] = CUI_RGB(0x0e0e0e);
+    t->colors[CUI_TOKEN_SURFACE] = CUI_RGB(0x0e0e0e);
+    t->colors[CUI_TOKEN_SURFACE_RAISED] = CUI_RGB(0x191919);
+    t->colors[CUI_TOKEN_SURFACE_MUTED] = CUI_RGB(0x222222);
+    t->colors[CUI_TOKEN_FOREGROUND] = CUI_RGB(0xe0e0e0);
+    t->colors[CUI_TOKEN_TEXT_SECONDARY] = CUI_RGB(0xc0c0c0);
+    t->colors[CUI_TOKEN_TEXT_MUTED] = CUI_RGB(0x999999);
+    t->colors[CUI_TOKEN_INFO] = CUI_RGB(0xc0c0c0);
+    t->colors[CUI_TOKEN_ACCENT] = CUI_RGB(0xc0c0c0);
+    t->colors[CUI_TOKEN_ACCENT_STRONG] = CUI_RGB(0xe0e0e0);
+    t->colors[CUI_TOKEN_ACCENT_SUBTLE] = CUI_RGBA(0xe0e0e024);
+    t->colors[CUI_TOKEN_ACCENT_FOREGROUND] = CUI_RGB(0x0e0e0e);
+    t->colors[CUI_TOKEN_HOVER] = CUI_RGBA(0xe0e0e010);
+    t->colors[CUI_TOKEN_ACTIVE] = CUI_RGBA(0xe0e0e01b);
+    t->colors[CUI_TOKEN_FOCUS_RING] = CUI_RGB(0xe0e0e0);
+}
+
 /* Focus normally instead of grabbing the keyboard, so dwm's global key
  * bindings remain available. Never override focus after the user switched. */
 static void focus_popup(Bar *b) {
@@ -743,7 +774,7 @@ static void open_popup(Bar *b, int page) {
     iface = cui_sw_iface(b->renderer);
     b->popup_ui = cui_create(&(cui_ctx_desc){ .renderer = iface, .theme = CUI_THEME_DARK });
     if (!b->popup_ui) { XDestroyWindow(b->dpy, b->popup); b->popup = None; return; }
-    style(b->popup_ui); b->popup_frame_at = 0;
+    zen_style(b->popup_ui, b->zen_mode); b->popup_frame_at = 0;
     ui_fonts_setup_override(b->popup_ui, getenv("CUI_BAR_FONT"));
     b->popup_width = width; b->popup_height = height; b->popup_monitor = p->id;
     b->card_mouse_down = b->card_seek_valid = 0;
@@ -1124,11 +1155,11 @@ static Layout layout(const Bar *b) {
     l.tray = right - (b->current == 0 ? b->tray_width : 0);
     l.tags = 10;
     {
-        int left = l.tags + b->tag_count * 28 + 8, right_limit = l.tray - 6;
-        l.stats = right_limit - left >= 470;
+        int left = l.tags + b->tag_count * 28 + (b->zen_supported ? 30 : 8), right_limit = l.tray - 6;
+        l.stats = !b->zen_mode && right_limit - left >= 470;
         l.weather = l.stats && b->weather.configured && right_limit - left >= 545;
         if (l.stats) left = l.tags + b->tag_count * 28 + 22 + 296 + (l.weather ? 75 : 0);
-        l.island_width = right_limit - left;
+        l.island_width = b->zen_mode ? 0 : right_limit - left;
         if (l.island_width > 320) l.island_width = 320;
         if (l.island_width < 28) l.island_width = 0;
         l.island = (b->width - l.island_width) / 2;
@@ -1158,7 +1189,7 @@ static const char *network_label(const Bar *b) {
 }
 /* Small genuine CUI controls, sized to the existing bar and tray geometry. */
 enum { BAR_NONE, BAR_DASHBOARD, BAR_AUDIO, BAR_NETWORK, BAR_BLUETOOTH, BAR_LANGUAGE,
-       BAR_CLOCK, BAR_LOCK, BAR_ISLAND, BAR_PREVIOUS, BAR_TOGGLE, BAR_NEXT, BAR_TAG_BASE = 100 };
+       BAR_CLOCK, BAR_LOCK, BAR_ISLAND, BAR_PREVIOUS, BAR_TOGGLE, BAR_NEXT, BAR_ZEN, BAR_TAG_BASE = 100 };
 static void bar_space(cui_ctx *ui, float width) {
     if (width > 0) cui_box(ui, .width = CUI_PX(width), .height = CUI_PX(1)) { }
 }
@@ -1210,6 +1241,20 @@ static int bar_frame(cui_ctx *ui, Bar *b) {
                                .color = b->urgent & mask ? CUI_COLOR_DANGER : b->occupied & mask ? CUI_COLOR_FOREGROUND : CUI_COLOR_TEXT_MUTED))
                     action = BAR_TAG_BASE + i;
                 x += 28;
+            }
+        }
+        if (b->zen_supported && x + 22 <= l.tray - 4) {
+            if (cui_icon_button(ui, CUI_ICON_TARGET, .size = CUI_SIZE_SM, .selected = b->zen_mode)) action = BAR_ZEN;
+            x += 22;
+        }
+        if (b->zen_mode && l.tray - x >= 130) {
+            int center = (b->width - 90) / 2;
+            if (center < x + 10) center = x + 10;
+            if (center + 90 <= l.tray - 4) {
+                bar_space(ui, center - x);
+                cui_text(ui, "FOCUS", .width = CUI_PX(90), .align = CUI_TEXT_CENTER,
+                         .font = CUI_FONT_MONO, .size = 11, .color = CUI_COLOR_TEXT_MUTED);
+                x = center + 90;
             }
         }
         if (l.stats) {
@@ -1307,9 +1352,10 @@ static int bar_frame(cui_ctx *ui, Bar *b) {
     }
     return action;
 }
-enum { TIP_NONE, TIP_CPU, TIP_MEMORY, TIP_TEMP, TIP_BATTERY, TIP_WEATHER, TIP_SOUND, TIP_NETWORK, TIP_BT, TIP_CLOCK, TIP_LANGUAGE, TIP_LOCK, TIP_DASHBOARD, TIP_ISLAND };
+enum { TIP_NONE, TIP_CPU, TIP_MEMORY, TIP_TEMP, TIP_BATTERY, TIP_WEATHER, TIP_SOUND, TIP_NETWORK, TIP_BT, TIP_CLOCK, TIP_LANGUAGE, TIP_LOCK, TIP_DASHBOARD, TIP_ISLAND, TIP_ZEN };
 static int hover_kind(const Bar *b, int x) {
     Layout l = layout(b); int sx = l.tags + b->tag_count * 28 + 22;
+    if (b->zen_supported && x >= l.tags + b->tag_count * 28 && x < l.tags + b->tag_count * 28 + 22) return TIP_ZEN;
     if (l.stats && x >= sx && x < sx + 75) return TIP_CPU;
     if (l.stats && x >= sx + 75 && x < sx + 150) return TIP_MEMORY;
     if (l.stats && x >= sx + 150 && x < sx + 225) return TIP_TEMP;
@@ -1344,6 +1390,10 @@ static void simple_tooltip(cui_ctx *ui, const Bar *b) {
     const char *title = "", *detail = "", *hint = "", *glyph = CUI_ICON_ACTIVITY;
     char line[256];
     switch (b->tooltip_kind) {
+    case TIP_ZEN:
+        title = "Zen mode"; glyph = CUI_ICON_TARGET;
+        detail = b->zen_mode ? "Focus mode is on" : "A quieter study layout";
+        hint = b->zen_mode ? "Click to return to your normal workspaces" : "Click for three workspaces per monitor"; break;
     case TIP_TEMP:
         title = "CPU temperature"; glyph = CUI_ICON_ACTIVITY;
         if (b->temperature >= 0) snprintf(line, sizeof line, "%d °C", b->temperature);
@@ -1514,7 +1564,7 @@ static void hover_panel(Bar *b, int index, int x) {
     b->tooltip_kind = kind; b->tooltip_panel = index; b->tooltip_width = width; b->tooltip_height = height;
     iface = cui_sw_iface(b->renderer); b->tooltip_ui = cui_create(&(cui_ctx_desc){.renderer = iface, .theme = CUI_THEME_DARK});
     if (!b->tooltip_ui) { close_tooltip(b); use_panel(b, 0); return; }
-    style(b->tooltip_ui); b->tooltip_frame_at = 0;
+    zen_style(b->tooltip_ui, b->zen_mode); b->tooltip_frame_at = 0;
     ui_fonts_setup_override(b->tooltip_ui, getenv("CUI_BAR_FONT"));
     if (kind == TIP_CLOCK) b->calendar_month = b->calendar_selected = (cui_date){0};
     XMapRaised(b->dpy, b->tooltip); if (!draw_tooltip(b)) close_tooltip(b);
@@ -1573,6 +1623,7 @@ static void bar_activate(Bar *b, int action) {
     if (action >= BAR_TAG_BASE && action < BAR_TAG_BASE + b->tag_count)
         send_command(b, 1, 1l << (action - BAR_TAG_BASE), b->panels[b->current].id);
     else switch (action) {
+    case BAR_ZEN: if (b->zen_supported) send_command(b, DWM_ZEN_COMMAND, !b->zen_mode, b->panels[b->current].id); break;
     case BAR_DASHBOARD: open_popup(b, 5); break;
     case BAR_AUDIO: open_popup(b, 2); break;
     case BAR_NETWORK: open_popup(b, 0); break;
@@ -1662,7 +1713,7 @@ int main(void) {
         if (b.album_fd >= 0) { FD_SET(b.album_fd, &fds); if (b.album_fd > maxfd) maxfd = b.album_fd; }
         if (b.weather_fd >= 0) { FD_SET(b.weather_fd, &fds); if (b.weather_fd > maxfd) maxfd = b.weather_fd; }
         timeout.tv_sec = next_stats > now ? next_stats - now : 0; timeout.tv_usec = 0;
-        if ((b.island.playing || b.island_notice_until > island_now()) && timeout.tv_sec > 0) { timeout.tv_sec = 0; timeout.tv_usec = 33333; }
+        if (!b.zen_mode && (b.island.playing || b.island_notice_until > island_now()) && timeout.tv_sec > 0) { timeout.tv_sec = 0; timeout.tv_usec = 33333; }
         else if (b.popup && b.worker_busy && (popup_state.wifi_scanning || popup_state.bluetooth_scanning) && timeout.tv_sec > 0) {
             timeout.tv_sec = 0; timeout.tv_usec = 50000;
         } else if (b.popup && timeout.tv_sec > 0) { timeout.tv_sec = 0; timeout.tv_usec = 250000; }
@@ -1675,7 +1726,7 @@ int main(void) {
         if (ready == 0 && b.popup) b.popup_dirty = 1;
         if (ready == 0 && b.tooltip && (cui_needs_redraw(b.tooltip_ui) || cui_next_wakeup(b.tooltip_ui) >= 0))
             if (!draw_tooltip(&b)) close_tooltip(&b);
-        if (ready == 0 && (b.island.playing || b.island_notice_until > island_now())) dirty = 1;
+        if (ready == 0 && !b.zen_mode && (b.island.playing || b.island_notice_until > island_now())) dirty = 1;
         if (ready < 0 && errno != EINTR) { fprintf(stderr, "cui-bar: select: %s\n", strerror(errno)); result = 1; break; }
         if (ready > 0 && b.weather_fd >= 0 && FD_ISSET(b.weather_fd, &fds)) {
             Weather weather; ssize_t n = recv(b.weather_fd, &weather, sizeof weather, 0);

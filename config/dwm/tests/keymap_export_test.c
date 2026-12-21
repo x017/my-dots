@@ -19,7 +19,7 @@ STUB(view) STUB(toggleview) STUB(tag) STUB(toggletag) STUB(focusstack) STUB(focu
 STUB(focusmon) STUB(tagmon) STUB(movemouse) STUB(resizemouse) STUB(togglefloating) STUB(killclient)
 STUB(zoom) STUB(alttab) STUB(setmfact) STUB(setgaps) STUB(setlayout) STUB(dashboardnative)
 STUB(dashboardcui) STUB(applauncher) STUB(displaymodeswitcher) STUB(monitorswitcher) STUB(wallpaperswitcher)
-STUB(screenshotmonitor) STUB(screenshotarea) STUB(togglekeyboardgroup) STUB(lockscreen) STUB(spawn) STUB(custom)
+STUB(screenshotmonitor) STUB(screenshotarea) STUB(togglekeyboardgroup) STUB(togglezen) STUB(lockscreen) STUB(spawn) STUB(custom)
 static const char *powercmd[] = {"mel", "--power", NULL};
 static const char *termcmd[] = {"my\tterminal", NULL};
 static const Key keys[] = {
@@ -32,6 +32,7 @@ static const Key keys[] = {
     {0, XK_Print, screenshotmonitor, {0}},
     {Mod1Mask, XK_Left, focusdir, {.i = 0}},
     {Mod4Mask, XK_space, custom, {0}},
+    {Mod1Mask | ShiftMask, XK_z, togglezen, {0}},
 };
 static const Button buttons[] = {{ClkClientWin, Mod1Mask, 1, movemouse, {0}}, {ClkRootWin, 0, 3, custom, {0}}};
 static Display *dpy = (Display *)1; static Window wmcheckwin = 42;
@@ -41,7 +42,7 @@ static char captured[DWM_KEYMAP_MAX_BYTES];
 Atom XInternAtom(Display *d, const char *name, Bool only) { assert(d == dpy && !only && !strcmp(name, DWM_KEYMAP_PROPERTY)); return 17; }
 char *XKeysymToString(KeySym k) {
     switch (k) { case XK_p: return "p"; case XK_q: return "q"; case XK_m: return "m"; case XK_1: return "1";
-        case XK_Tab: return "Tab"; case XK_Print: return "Print"; case XK_Left: return "Left"; case XK_space: return "space"; default: return NULL; }
+        case XK_Tab: return "Tab"; case XK_Print: return "Print"; case XK_Left: return "Left"; case XK_space: return "space"; case XK_z: return "z"; default: return NULL; }
 }
 int XChangeProperty(Display *d, Window w, Atom prop, Atom type, int format, int mode, const unsigned char *data, int n) {
     assert(d == dpy && w == 42 && prop == 17 && type == 99 && format == 8 && mode == PropModeReplace);
@@ -49,12 +50,13 @@ int XChangeProperty(Display *d, Window w, Atom prop, Atom type, int format, int 
 }
 int main(void) {
     publishkeymap(99);
-    assert(strstr(captured, "DWMKEYMAP1\t9\t2\n"));
+    assert(strstr(captured, "DWMKEYMAP1\t10\t2\n"));
     assert(strstr(captured, "K\t8\t112\t2\tp\tOpen application launcher\n"));
     assert(strstr(captured, "Launch my terminal\n"));
     assert(strstr(captured, "Open power menu\n"));
     assert(strstr(captured, "View workspace 1\n") && strstr(captured, "Move window to workspace 1\n"));
     assert(strstr(captured, "Previous workspace\n") && strstr(captured, "Screenshot monitor\n"));
+    assert(strstr(captured, "Toggle Zen mode\n"));
     assert(strstr(captured, "Focus window left\n") && strstr(captured, "Custom dwm action\n"));
     assert(strstr(captured, "M\t8\t1\t1\tMouse 1 (window)\tMove window\n"));
     assert(strstr(captured, "Mouse 3 (desktop)\tCustom dwm action\n"));

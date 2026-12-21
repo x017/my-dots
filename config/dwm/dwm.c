@@ -54,6 +54,7 @@
 #include <X11/Xft/Xft.h>
 
 #include "palette_protocol.h"
+#include "zen_protocol.h"
 #include "drw.h"
 #include "util.h"
 #include "lock_screen.h"
@@ -162,6 +163,7 @@ struct Monitor {
   unsigned int seltags;
   unsigned int sellt;
   unsigned int tagset[2];
+  ZenSaved zen_saved;
   Client *clients;
   Client *sel;
   Client *stack;
@@ -297,6 +299,8 @@ static int (*xerrorxlib)(Display *, XErrorEvent *);
 static unsigned int numlockmask = 0;
 static Atom xkbrules, barstateatom, barcommandatom, paletteatom, dockatom;
 static void publishbar(void);
+static void togglezen(const Arg *arg);
+static int zen_mode;
 static void (*handler[LASTEvent])(XEvent *) = {
     [ButtonPress] = buttonpress,
     [ClientMessage] = clientmessage,
@@ -325,13 +329,14 @@ static Window root, wmcheckwin;
 #include "keymap_export.h"
 #include "dock_export.h"
 
-/* IPC v3 adds one per-monitor flag for a selected, visible fullscreen client. */
+/* IPC v3 publishes fullscreen and Zen capability/state flags per monitor. */
 static void publishbar(void) {
-  unsigned long data[3 + 16 * 9] = {3, 0, LENGTH(tags)};
+  unsigned long data[3 + 16 * 9] = {3, 0, 0};
   Monitor *m;
   Client *c;
   int n = 0;
   if (!barstateatom) return;
+  data[2] = zen_mode ? DWM_ZEN_TAGS : LENGTH(tags);
   for (m = mons; m && n < 16; m = m->next, n++) {
     int at = 3 + n * 9;
     data[at] = m->num; data[at + 1] = m->tagset[m->seltags];
@@ -341,11 +346,27 @@ static void publishbar(void) {
     }
     data[at + 4] = (unsigned long)m->mx; data[at + 5] = (unsigned long)m->my;
     data[at + 6] = m->mw; data[at + 7] = m->mh;
-    data[at + 8] = m->sel && ISVISIBLE(m->sel) && m->sel->isfullscreen ? 1 : 0;
+    data[at + 8] = DWM_BAR_FLAG_ZEN_SUPPORTED | (zen_mode ? DWM_BAR_FLAG_ZEN : 0) |
+      (m->sel && ISVISIBLE(m->sel) && m->sel->isfullscreen ? DWM_BAR_FLAG_FULLSCREEN : 0);
   }
   data[1] = n;
   XChangeProperty(dpy, root, barstateatom, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)data, 3 + n * 9);
   publishdock();
+}
+
+/* Toggle all monitors together, leaving existing client tags untouched. */
+static void togglezen(const Arg *arg) {
+  Monitor *m;
+  (void)arg;
+  zen_mode = !zen_mode;
+  for (m = mons; m; m = m->next) {
+    if (zen_mode) {
+      zen_enter(&m->zen_saved, m->tagset, m->seltags);
+    } else {
+      zen_leave(&m->zen_saved, m->tagset, &m->seltags);
+    }
+  }
+  focus(NULL); arrange(NULL); publishbar();
 }
 
 
@@ -1189,7 +1210,7 @@ void alttab(const Arg *arg) {
     count = 0;
     for (i = 0; i < n; i++) {
       c = wintoclient(wins[i]);
-      if (c && c->mon == m && (!filter || (c->tags & filter))) list[count++] = wins[i];
+      if (c && c->mon == m && (!zen_mode || (c->tags & DWM_ZEN_MASK)) && (!filter || (c->tags & filter))) list[count++] = wins[i];
     }
     if (choice >= (int)count) choice = count ? count - 1 : 0;
     start = count && choice >= (int)visible ? choice - visible + 1 : 0;
@@ -1285,7 +1306,7 @@ void alttab(const Arg *arg) {
   free(wins); free(list); free(damage);
   if (c && c->mon == selmon) {
     if (!ISVISIBLE(c)) { Arg a = {.ui = c->tags}; view(&a); }
-    focus(c); restack(selmon);
+    if (ISVISIBLE(c)) { focus(c); restack(selmon); }
   }
 }
 
@@ -1673,6 +1694,8 @@ void clientmessage(XEvent *e) {
         if (selmon != m) { unfocus(selmon->sel, 1); selmon = m; focus(NULL); }
         view(&arg);
       }
+    } else if (cme->data.l[0] == DWM_ZEN_COMMAND && m && (cme->data.l[1] == 0 || cme->data.l[1] == 1)) {
+      if (zen_mode != cme->data.l[1]) togglezen(NULL);
     } else if (cme->data.l[0] == DWM_DOCK_FOCUS_COMMAND && m) {
       Client *target = wintoclient((Window)(uint32_t)cme->data.l[1]);
       /* Reject stale or hidden windows, cross-monitor targets, and attempts to
@@ -1835,6 +1858,7 @@ Monitor *createmon(void) {
 
   m = ecalloc(1, sizeof(Monitor));
   m->tagset[0] = m->tagset[1] = 1;
+  m->zen_saved.tagset[0] = m->zen_saved.tagset[1] = 1;
   m->mfact = mfact;
   m->nmaster = nmaster;
   m->gappx = gappx;
@@ -2259,6 +2283,8 @@ void manage(Window w, XWindowAttributes *wa) {
     applyrules(c);
   }
 
+  /* New rule-assigned windows stay reachable instead of opening on a hidden tag. */
+  if (zen_mode && !(c->tags & DWM_ZEN_MASK)) c->tags = c->mon->tagset[c->mon->seltags];
   if (c->x + WIDTH(c) > c->mon->wx + c->mon->ww)
     c->x = c->mon->wx + c->mon->ww - WIDTH(c);
   if (c->y + HEIGHT(c) > c->mon->wy + c->mon->wh)
@@ -3061,8 +3087,11 @@ void spawn(const Arg *arg) {
 }
 
 void tag(const Arg *arg) {
-  if (selmon->sel && arg->ui & TAGMASK) {
-    selmon->sel->tags = arg->ui & TAGMASK;
+  unsigned int mask = arg->ui & TAGMASK;
+  if (zen_mode && mask == TAGMASK) mask = DWM_ZEN_MASK;
+  if (zen_mode && !zen_tags_allowed(mask)) return;
+  if (selmon->sel && mask) {
+    selmon->sel->tags = mask;
     focus(NULL);
     arrange(selmon);
   }
@@ -3139,10 +3168,10 @@ void togglefloating(const Arg *arg) {
 void toggletag(const Arg *arg) {
   unsigned int newtags;
 
-  if (!selmon->sel)
+  if (!selmon->sel || (zen_mode && !zen_tags_allowed(arg->ui & TAGMASK)))
     return;
   newtags = selmon->sel->tags ^ (arg->ui & TAGMASK);
-  if (newtags) {
+  if (newtags && (!zen_mode || (newtags & DWM_ZEN_MASK))) {
     selmon->sel->tags = newtags;
     focus(NULL);
     arrange(selmon);
@@ -3150,7 +3179,9 @@ void toggletag(const Arg *arg) {
 }
 
 void toggleview(const Arg *arg) {
-  unsigned int newtagset =
+  unsigned int newtagset;
+  if (zen_mode && !zen_tags_allowed(arg->ui & TAGMASK)) return;
+  newtagset =
       selmon->tagset[selmon->seltags] ^ (arg->ui & TAGMASK);
 
   if (newtagset) {
@@ -3395,11 +3426,14 @@ void updatewmhints(Client *c) {
 }
 
 void view(const Arg *arg) {
-  if ((arg->ui & TAGMASK) == selmon->tagset[selmon->seltags])
+  unsigned int mask = arg->ui & TAGMASK;
+  if (zen_mode && mask == TAGMASK) mask = DWM_ZEN_MASK;
+  if (zen_mode && arg->ui && !zen_tags_allowed(mask)) return;
+  if (mask == selmon->tagset[selmon->seltags])
     return;
   selmon->seltags ^= 1; /* toggle sel tagset */
-  if (arg->ui & TAGMASK)
-    selmon->tagset[selmon->seltags] = arg->ui & TAGMASK;
+  if (mask)
+    selmon->tagset[selmon->seltags] = mask;
   focus(NULL);
   arrange(selmon);
 }

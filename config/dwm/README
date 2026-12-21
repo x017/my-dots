@@ -365,3 +365,10 @@ The CUI bar's Open windows list uses a versioned, bounded snapshot of visible
 managed windows per monitor. dwm validates focus requests against the current
 monitor and workspace and preserves fullscreen focus locking. Rebuild and
 restart both dwm and the bar to use it.
+
+Zen mode can be toggled with Alt+Shift+Z or the target button in the CUI bar.
+It temporarily limits each monitor to workspaces 1–3 and restores the previous
+workspace views when disabled. Existing windows keep their tags; applications
+opened while Zen mode is active are kept on an available workspace. The bar
+and its popups use a quiet #e0e0e0 / #0e0e0e palette; external applications
+and notification delivery are unchanged. Rebuild and restart dwm and the bar.
